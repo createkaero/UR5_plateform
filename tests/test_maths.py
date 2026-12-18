@@ -29,20 +29,7 @@ def test_matrix_to_rotvec_round_trip(rng, angle):
     assert_allclose(matrix_to_rotvec(rotvec_to_matrix(rv)), rv, atol=1e-9)
 
 
-KNOWN_BUG_NEAR_PI = pytest.mark.xfail(
-    strict=True,
-    reason="matrix_to_rotvec divise par sin(theta) : perte de précision près de pi",
-)
-
-
-@pytest.mark.parametrize(
-    "angle",
-    [
-        np.pi - 1e-4,
-        pytest.param(np.pi - 1e-7, marks=KNOWN_BUG_NEAR_PI),
-        pytest.param(np.pi, marks=KNOWN_BUG_NEAR_PI),
-    ],
-)
+@pytest.mark.parametrize("angle", [np.pi - 1e-4, np.pi - 1e-7, np.pi])
 def test_matrix_to_rotvec_near_pi(rng, angle):
     """Outil vers le bas => rotvec proche de pi : cas courant sur un UR.
 
@@ -50,7 +37,19 @@ def test_matrix_to_rotvec_near_pi(rng, angle):
     """
     for _ in range(20):
         M = rotvec_to_matrix(random_rotvec(rng, angle))
-        assert_allclose(rotvec_to_matrix(matrix_to_rotvec(M)), M, atol=1e-6)
+        assert_allclose(rotvec_to_matrix(matrix_to_rotvec(M)), M, atol=1e-12)
+
+
+@pytest.mark.parametrize("start", [[0, np.pi, 0], [np.pi, 0, 0]])
+@pytest.mark.parametrize("direction", [1, -1])
+def test_tool_yaw_jog_with_tool_pointing_down(start, direction):
+    """Cas de jog_page._emit_tcp_jog : Rz outil quand l'outil pointe vers le bas.
+
+    La composition reste exactement à 180° ; l'ancienne implémentation
+    ajoutait ~0.06° d'inclinaison parasite à chaque pas.
+    """
+    R_new = rotvec_to_matrix(start) @ elementary_rotation(2, direction * 0.05)
+    assert_allclose(rotvec_to_matrix(matrix_to_rotvec(R_new)), R_new, atol=1e-12)
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])

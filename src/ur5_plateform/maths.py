@@ -32,25 +32,12 @@ def ur5_joint_positions(joint_angles):
 
 
 def rotvec_to_matrix(rv):
-    rv = np.asarray(rv, dtype=float)
-    theta = np.linalg.norm(rv)
-    if theta < 1e-12:
-        return np.eye(3)
-    k = rv / theta
-    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
-
-    return np.eye(3) + np.sin(theta) * K + (1 - np.cos(theta)) * (K @ K)
+    return R.from_rotvec(np.asarray(rv, dtype=float)).as_matrix()
 
 
-def matrix_to_rotvec(R):
-    theta = np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1))
-    if theta < 1e-12:
-        return np.zeros(3)
-    axis = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1]]) / (
-        2 * np.sin(theta)
-    )
-
-    return theta * axis
+def matrix_to_rotvec(M):
+    # scipy passe par les quaternions : stable même à 180° (outil vers le bas)
+    return R.from_matrix(M).as_rotvec()
 
 
 def rotation_matrix_to_euler_xyz(R):
