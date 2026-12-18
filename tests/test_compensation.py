@@ -4,7 +4,6 @@ from conftest import random_rotation
 from conftest import synth_readings
 from numpy.testing import assert_allclose
 from scipy.spatial.transform import Rotation as R
-from types import SimpleNamespace
 from ur5_plateform import config
 from ur5_plateform.compensation import CalibrationSettings
 from ur5_plateform.compensation import GravityModel
@@ -187,25 +186,20 @@ def test_default_settings_are_independent():
     assert b.offsets[0] == 0.0
 
 
-# --- Branchement dans MainWindow ---
+# --- Branchement dans WrenchProcessor (anciennement MainWindow._compensate) ---
 
 
-def test_main_window_compensate_uses_module(rng):
-    """MainWindow._compensate doit donner le même résultat que l'ancienne version."""
-    from ur5_plateform.ui.main_window import MainWindow
+def test_wrench_processor_compensate_matches_legacy(rng):
+    from ur5_plateform.loadcell_processing import WrenchProcessor
 
     pose = [0.2, 0.127, 0.798, 0.3, -0.5, 0.2]
     cog = np.array([0.006, -0.01, 0.06])
-    stub = SimpleNamespace(
-        pose=pose,
-        calib_settings=CalibrationSettings(ref_mode="cog"),
-        cog_measured=cog,
-        b_f=EMPTY.b_f, w=EMPTY.w, b_t=EMPTY.b_t, r=EMPTY.r,
-        b_f_2=PAYLOAD.b_f, w_2=PAYLOAD.w, b_t_2=PAYLOAD.b_t, r_2=PAYLOAD.r,
-    )
+    p = WrenchProcessor()
+    p.settings = CalibrationSettings(ref_mode="cog")
+    p.empty, p.payload, p.cog = EMPTY, PAYLOAD, cog
     reading = tuple(rng.normal(scale=10, size=6))
 
-    out = MainWindow._compensate(stub, reading)
+    out = p.compensate(reading, pose)
 
     expected = legacy_compensate(
         reading, pose, config.R_LC_TO_TCP, EMPTY, PAYLOAD, config.R_LC_TO_TCP @ cog

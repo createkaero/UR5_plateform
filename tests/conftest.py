@@ -1,9 +1,22 @@
 """Fixtures et générateurs de données synthétiques partagés par les tests."""
 
+import os
+
+# Qt sans fenêtre : doit être défini avant la création du QApplication
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 from scipy.spatial.transform import Rotation as R
 from ur5_plateform import config
 import numpy as np
 import pytest
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    yield app
 
 
 @pytest.fixture(autouse=True)

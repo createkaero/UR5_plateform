@@ -11,13 +11,12 @@ from PyQt6.QtWidgets import QStatusBar
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
 from .calibration_dialog import CalibrationParametersDialog
-from ..compensation import CalibrationSettings
 from ..compensation import GravityModel
-from ..compensation import compensate_wrench
-from ..compensation import rotation_tcp_to_base
 from ..config import DECCELERATION
 from ..config import JOINT_LIMITS_RAD
 from ..loadcell import LoadcellWorker
+from ..loadcell_processing import CsvRecorder
+from ..loadcell_processing import WrenchProcessor
 from ..robot_workers import ActionWorker
 from ..robot_workers import ConnectWorker
 from ..robot_workers import RTDEReceiveWorker
@@ -33,7 +32,6 @@ from .loadcell_page import LoadcellPage
 from .teach_tcp_page import TeachTCPPage
 from .trajectory_page import SuiviTrajectoire
 from .. import config
-import csv
 import numpy as np
 import threading
 import time
@@ -68,19 +66,14 @@ class MainWindow(QMainWindow):
 
         # --- VARIABLES LOAD CELL ---
         self.loadcell_worker = None
-        self.csv_file = None
-        self.csv_writer = None
+        self.recorder = None  # CsvRecorder pendant un enregistrement
         self.recording = False
-        self.loadcell_tare = [0] * 6
-        self.last_raw_loadcell_reading = None
         self.first_tare = True
         self.high_frequency = False
-        self.b_f, self.w, self.b_t, self.r = 0, 0, 0, 0
-        self.b_f_2, self.w_2, self.b_t_2, self.r_2 = 0, 0, 0, 0
+        # Compensation, décalages et paramètres de calibration de la loadcell
+        self.wrench_processor = WrenchProcessor()
         self.calibration_a_vide_faite = False
-        self.last_perf_counter = 0
         self.r_cg_tcp = np.zeros(3)
-        self.cog_measured = None  # np.array([x, y, z]) en m, à remplir quand ton identification se termine
 
         # --- LAYOUT ---
         central = QWidget()
@@ -126,7 +119,6 @@ class MainWindow(QMainWindow):
         self.teach_page = TeachTCPPage()
         self.suivi_trajectoire = SuiviTrajectoire()
         self.Analyse = PageAnalyse()
-        self.calib_settings = CalibrationSettings()
 
         for page in [
             self.connection_page,
@@ -294,11 +286,12 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "Loadcell", message)
 
     def _on_loadcell_calibrated(self):
-        self.cog_measured = np.asarray(self.r_2, float).copy()  # repère loadcell, en m
+        r_2 = self.wrench_processor.payload.r
+        self.wrench_processor.cog = np.asarray(r_2, float).copy()  # repère loadcell, en m
         QMessageBox.warning(self, "LoadCell", "Calibration à terminée avec succès!!!")
         self.loadcell_page.calibration_done(True)
-        centre_masse_objet = config.R_LC_TO_TCP @ self.r_2
-        self.r_cg_tcp = config.R_LC_TO_TCP @ self.r_2
+        centre_masse_objet = config.R_LC_TO_TCP @ r_2
+        self.r_cg_tcp = config.R_LC_TO_TCP @ r_2
         centre_masse_objet[2] += 0.037  # 37 mm en mètres
         centre_masse_objet = centre_masse_objet
         centre_masse_objet = np.concatenate([centre_masse_objet, [0, 0, 0]])
@@ -323,51 +316,22 @@ class MainWindow(QMainWindow):
         self.high_frequency = state
 
     def _on_loadcell_reading(self, reading):
-        self.last_raw_loadcell_reading = reading
-
-        # Lecture brute si aucune tare active ou si la pose du robot n'est pas encore connue
-        if self.pose is None or not any(self.loadcell_tare):
-            tared = tuple(reading)
-        else:
-            tared = self._compensate(reading)
-
-        tared = tuple(self.calib_settings.add_offsets(tared))
-
+        tared = self.wrench_processor.process(reading, self.pose)
         self._latest_tared = tared
 
-        # Enregistrement
-        if self.recording and self.csv_writer is not None:
-
-            now = time.perf_counter_ns()
-
-            if not self.high_frequency:
-                # Enregistrement à 100 Hz maximum
-                if now - self.last_perf_counter >= 10_000_000:
-                    self.csv_writer.writerow([now, *tared, *self.pose, *self.speed])
-                    self.last_perf_counter = now
-
-            else:
-                # Enregistrement à la fréquence maximale
-                self.csv_writer.writerow([now, *tared, *self.pose, *self.speed])
-                self.last_perf_counter = now
+        # Enregistrement (100 Hz max, sauf en mode haute fréquence)
+        if self.recording and self.recorder is not None:
+            self.recorder.record(
+                time.perf_counter_ns(),
+                tared,
+                self.pose,
+                self.speed,
+                high_frequency=self.high_frequency,
+            )
 
     def _refresh_gui(self):
         if self._latest_tared is not None:
             self.loadcell_page.update_reading(self._latest_tared)
-
-    def _compensate(self, reading):
-        Rlc = config.R_LC_TO_TCP  # loadcell -> TCP
-        R_bt = rotation_tcp_to_base(self.pose[3:6])  # TCP -> base
-        r_ref = self.calib_settings.reference_point_tcp(self.cog_measured, Rlc, R_bt)
-        wrench = compensate_wrench(
-            reading,
-            R_bt,
-            Rlc,
-            empty=GravityModel(self.b_f, self.w, self.b_t, self.r),
-            payload=GravityModel(self.b_f_2, self.w_2, self.b_t_2, self.r_2),
-            r_ref_tcp=r_ref,
-        )
-        return tuple(wrench)
 
     def rotation_entre_tcp(self, tcp1, tcp2):
 
@@ -379,8 +343,7 @@ class MainWindow(QMainWindow):
         return R_relative.as_matrix()
 
     def _on_loadcell_tare_requested(self):
-        if self.last_raw_loadcell_reading is not None:
-            self.loadcell_tare = list(self.last_raw_loadcell_reading)
+        if self.wrench_processor.tare_from_last_reading():
             self.statusBar().showMessage("Loadcell tarée")
 
     def _on_calibration_requested(self):
@@ -400,8 +363,8 @@ class MainWindow(QMainWindow):
     def _on_calibration_parameters_requested(self):
         R_bt = R.from_rotvec(self.pose[3:6]).as_matrix()
         dlg = CalibrationParametersDialog(
-            self.calib_settings,
-            self.cog_measured,
+            self.wrench_processor.settings,
+            self.wrench_processor.cog,
             R_base_from_lc=R_bt @ config.R_LC_TO_TCP,
             parent=self,
         )
@@ -409,7 +372,7 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def _set_calib_settings(self, settings):
-        self.calib_settings = settings
+        self.wrench_processor.settings = settings
 
     def _on_inertia_requested(self):
         QMessageBox.warning(
@@ -504,7 +467,7 @@ class MainWindow(QMainWindow):
 
     def _on_calibration_data(self, b_f, w, b_t, r):
         if not self.calibration_a_vide_faite:
-            self.b_f, self.w, self.b_t, self.r = b_f, w, b_t, r
+            self.wrench_processor.empty = GravityModel(b_f, w, b_t, r)
             self.calibration_a_vide_faite = True
             QMessageBox.warning(
                 self,
@@ -516,13 +479,13 @@ class MainWindow(QMainWindow):
             self.calib.second_pass = True
             self.calib.start()
         else:
-            self.b_f_2, self.w_2, self.b_t_2, self.r_2 = b_f, w, b_t, r
+            self.wrench_processor.payload = GravityModel(b_f, w, b_t, r)
             self._on_loadcell_calibrated()
 
     def _on_loadcell_record_toggled(self, enabled, path):
         if enabled:
             try:
-                self.csv_file = open(path, "w", newline="")
+                self.recorder = CsvRecorder.open(path)
 
             except Exception as e:
                 QMessageBox.warning(
@@ -530,33 +493,13 @@ class MainWindow(QMainWindow):
                 )
                 self.loadcell_page.record_btn.setChecked(False)
                 return
-            self.csv_writer = csv.writer(self.csv_file)
-            self.csv_writer.writerow(
-                [
-                    "timestamp",
-                    *LoadcellPage.CHANNELS,
-                    "X",
-                    "Y",
-                    "Z",
-                    "Rx",
-                    "Ry",
-                    "Rz",
-                    "Vx",
-                    "Vy",
-                    "Vz",
-                    "Vrx",
-                    "Vry",
-                    "Vrz",
-                ]
-            )
             self.recording = True
 
         else:
             self.recording = False
-            if self.csv_file:
-                self.csv_file.close()
-            self.csv_file = None
-            self.csv_writer = None
+            if self.recorder:
+                self.recorder.close()
+            self.recorder = None
 
     # --- SURVEILLANCE CONNEXION ---
 
@@ -843,7 +786,7 @@ class MainWindow(QMainWindow):
         if self.loadcell_worker and self.loadcell_worker.isRunning():
             self.loadcell_worker.stop_polling()
 
-        if self.csv_file:
-            self.csv_file.close()
+        if self.recorder:
+            self.recorder.close()
 
         event.accept()

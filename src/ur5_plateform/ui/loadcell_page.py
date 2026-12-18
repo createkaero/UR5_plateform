@@ -17,7 +17,9 @@ from PyQt6.QtWidgets import QWidget
 from ..config import CHANNELS
 from ..config import LOADCELL_HOST_DEFAULT
 from ..config import LOADCELL_PORT_DEFAULT
-import math
+from ..loadcell_processing import FirstOrderLowPass
+from ..loadcell_processing import TrailHistory
+from ..loadcell_processing import WRENCH_CHANNELS
 import pyqtgraph as pg
 
 # --- PAGE LOAD CELL ---
@@ -35,7 +37,7 @@ class LoadcellPage(QWidget):
     calibration_parameters_requested = pyqtSignal()
     on_high_frequency_changed = pyqtSignal(bool)
 
-    CHANNELS = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"]
+    CHANNELS = list(WRENCH_CHANNELS)
     UNITS = ["N", "N", "N", "Nm", "Nm", "Nm"]
     COLORS = ["#e53935", "#43a047", "#1e88e5", "#fb8c00", "#8e24aa", "#00897b"]
     TRAIL_LENGTH = 500
@@ -45,14 +47,11 @@ class LoadcellPage(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.sample_index = 0
 
-        # filtre passe-bas
-        self.filtered_values = {channel: None for channel in self.CHANNELS}
-        self.last_filter_time = None
+        # filtre passe-bas (affichage seulement)
+        self.display_filter = FirstOrderLowPass(self.FILTER_CUTOFF_HZ, len(self.CHANNELS))
 
-        self.history = {channel: [] for channel in self.CHANNELS}
-        self.time_history = []
+        self.trail = TrailHistory(self.CHANNELS, self.TRAIL_LENGTH)
         root = QHBoxLayout(self)
 
         # --- PANNEAU GAUCHE ---
@@ -217,7 +216,7 @@ class LoadcellPage(QWidget):
     def _on_filter_toggled(self, checked):
         self.FILTER_ENABLED = checked
         # Réinitialise l'état du filtre pour éviter un saut à la réactivation
-        self.filtered_values = {channel: None for channel in self.CHANNELS}
+        self.display_filter.reset()
 
     def _on_channel_toggled(self, channel, checked):
         self.curves[channel].setVisible(checked)
@@ -289,49 +288,16 @@ class LoadcellPage(QWidget):
             self.reading_labels[channel].setText(f"{value:.3f}")
 
         # HISTORIQUE / GRAPHE
-        self.sample_index += 1
-        self.time_history.append(self.sample_index)
-        self.time_history = self.time_history[-self.TRAIL_LENGTH :]
-
-        for channel, value in zip(self.CHANNELS, reading):
-
-            self.history[channel].append(value)
-            self.history[channel] = self.history[channel][-self.TRAIL_LENGTH :]
-
-            self.curves[channel].setData(self.time_history, self.history[channel])
+        self.trail.append(reading)
+        for channel in self.CHANNELS:
+            self.curves[channel].setData(self.trail.x, self.trail.series[channel])
 
     def low_pass_filter(self, reading):
         """
         Filtre passe-bas IIR du 1er ordre.
-        reading : liste/tuple [Fx, Fy, Fz, Tx, Ty, Tz]
+        reading : liste/tuple [Fx, Fy, Fz, Mx, My, Mz]
         retourne : liste filtrée
         """
-        # Fréquence d'échantillonnage actuelle
-        hz = 100
-        if self.frequency_checkbox.isChecked():
-            hz = 400
-        dt = 1.0 / hz
-
-        # Constante de temps
-        rc = 1.0 / (2.0 * math.pi * self.FILTER_CUTOFF_HZ)
-
-        # Coefficient du filtre
-        alpha = dt / (rc + dt)
-
-        filtered = []
-
-        for channel, value in zip(self.CHANNELS, reading):
-
-            previous = self.filtered_values[channel]
-
-            # Premier échantillon
-            if previous is None:
-                filtered_value = value
-
-            else:
-                filtered_value = previous + alpha * (value - previous)
-
-            self.filtered_values[channel] = filtered_value
-            filtered.append(filtered_value)
-
-        return filtered
+        # Fréquence d'échantillonnage supposée
+        hz = 400 if self.frequency_checkbox.isChecked() else 100
+        return self.display_filter(reading, hz)
