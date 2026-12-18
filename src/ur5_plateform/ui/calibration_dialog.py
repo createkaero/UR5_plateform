@@ -1,5 +1,4 @@
 # calibration_dialog.py
-from dataclasses import dataclass, field
 import numpy as np
 from PyQt6.QtWidgets import (
     QDialog,
@@ -15,28 +14,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
 )
 from PyQt6.QtCore import pyqtSignal
-
-
-@dataclass
-class CalibrationSettings:
-    offsets: np.ndarray = field(default_factory=lambda: np.zeros(6))
-    ref_mode: str = "cog"  # "cog" garde ton comportement actuel
-    custom_point: np.ndarray = field(default_factory=lambda: np.zeros(3))
-
-    def reference_point_tcp(self, cog_lc, R_lc_to_tcp, R_bt):
-        """Point d'expression des moments, retourné dans le repère TCP (m)."""
-        if self.ref_mode == "cog":
-            return (
-                np.zeros(3)
-                if cog_lc is None
-                else R_lc_to_tcp @ np.asarray(cog_lc, float)
-            )
-        if self.ref_mode == "custom":
-            return R_bt.T @ np.asarray(self.custom_point, float)  # base -> TCP
-        return np.zeros(3)  # origine de la loadcell
-
-    def add_offsets(self, wrench):
-        return np.asarray(wrench, float) + self.offsets
+from ..compensation import CalibrationSettings
 
 
 class CalibrationParametersDialog(QDialog):

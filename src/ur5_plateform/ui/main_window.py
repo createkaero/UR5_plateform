@@ -11,7 +11,10 @@ from PyQt6.QtWidgets import QStatusBar
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
 from .calibration_dialog import CalibrationParametersDialog
-from .calibration_dialog import CalibrationSettings
+from ..compensation import CalibrationSettings
+from ..compensation import GravityModel
+from ..compensation import compensate_wrench
+from ..compensation import rotation_tcp_to_base
 from ..config import DECCELERATION
 from ..config import JOINT_LIMITS_RAD
 from ..loadcell import LoadcellWorker
@@ -353,34 +356,18 @@ class MainWindow(QMainWindow):
             self.loadcell_page.update_reading(self._latest_tared)
 
     def _compensate(self, reading):
-        reading = np.asarray(reading, dtype=float)
-
-        # reading = self.loadcell_page.low_pass_filter(reading)
         Rlc = config.R_LC_TO_TCP  # loadcell -> TCP
-        R_bt = R.from_rotvec(self.pose[3:6]).as_matrix()  # TCP -> base
+        R_bt = rotation_tcp_to_base(self.pose[3:6])  # TCP -> base
         r_ref = self.calib_settings.reference_point_tcp(self.cog_measured, Rlc, R_bt)
-
-        # 1) loadcell -> TCP : lecture brute
-        F = Rlc @ reading[:3]
-        M = Rlc @ reading[3:6]
-
-        # Gravité exprimée dans le TCP (w est dans le repère base)
-        g1 = R_bt.T @ self.w
-        g2 = R_bt.T @ self.w_2
-
-        # 2) Étape 1 : calibration à vide (paramètres estimés en repère loadcell -> passés en TCP)
-        F = F - Rlc @ self.b_f - g1
-        M = M - Rlc @ self.b_t - np.cross(Rlc @ self.r, g1)
-
-        # 3) Étape 2 : calibration avec l'objet
-        F = F - Rlc @ self.b_f_2 - g2
-        M = M - Rlc @ self.b_t_2 - np.cross(Rlc @ self.r_2, g2)
-        M = M - np.cross(r_ref, F)
-
-        # 4) TCP -> base
-        F_world = R_bt @ F
-        M_world = R_bt @ M
-        return tuple(np.concatenate([F_world, M_world]))
+        wrench = compensate_wrench(
+            reading,
+            R_bt,
+            Rlc,
+            empty=GravityModel(self.b_f, self.w, self.b_t, self.r),
+            payload=GravityModel(self.b_f_2, self.w_2, self.b_t_2, self.r_2),
+            r_ref_tcp=r_ref,
+        )
+        return tuple(wrench)
 
     def rotation_entre_tcp(self, tcp1, tcp2):
 
