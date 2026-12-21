@@ -153,7 +153,7 @@ def test_readings_are_compensated_after_calibration(window):
     worker.compensation = win.compensation
     reading = (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)
 
-    worker._handle_sample(0.0, Frame(1, reading))
+    worker._handle_sample(0.0, Frame(1, reading), 0)
 
     assert_allclose(worker.latest.wrench, compensate(reading, pose, win.compensation))
     assert not np.allclose(worker.latest.wrench, reading)

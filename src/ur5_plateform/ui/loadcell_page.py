@@ -35,7 +35,6 @@ class LoadcellPage(QWidget):
     Yaw_requested = pyqtSignal()
     calibration_request = pyqtSignal()
     calibration_parameters_requested = pyqtSignal()
-    on_high_frequency_changed = pyqtSignal(bool)
 
     CHANNELS = list(WRENCH_CHANNELS)
     UNITS = ["N", "N", "N", "Nm", "Nm", "Nm"]
@@ -43,6 +42,9 @@ class LoadcellPage(QWidget):
     TRAIL_LENGTH = 500
     speed = 0.1
     FILTER_CUTOFF_HZ = 5.0
+    # Cadence supposée par le filtre d'affichage. Fausse (bogue 6 : la page est
+    # rafraîchie à 25 Hz), corrigée quand le filtre passera aux échantillons.
+    ASSUMED_DISPLAY_RATE_HZ = 100
     FILTER_ENABLED = True
 
     def __init__(self, parent=None):
@@ -103,10 +105,6 @@ class LoadcellPage(QWidget):
 
         # --- GRAVITÉ + FILTRE ---
         options_layout = QHBoxLayout()
-        self.frequency_checkbox = QCheckBox("High Hz measurement")
-        self.frequency_checkbox.setChecked(False)
-        self.frequency_checkbox.toggled.connect(self.on_high_frequency_changed.emit)
-        options_layout.addWidget(self.frequency_checkbox)
         self.filter_checkbox = QCheckBox("Low-pass filter")
         self.filter_checkbox.setChecked(self.FILTER_ENABLED)
         self.filter_checkbox.toggled.connect(self._on_filter_toggled)
@@ -298,6 +296,4 @@ class LoadcellPage(QWidget):
         reading : liste/tuple [Fx, Fy, Fz, Mx, My, Mz]
         retourne : liste filtrée
         """
-        # Fréquence d'échantillonnage supposée
-        hz = 400 if self.frequency_checkbox.isChecked() else 100
-        return self.display_filter(reading, hz)
+        return self.display_filter(reading, self.ASSUMED_DISPLAY_RATE_HZ)

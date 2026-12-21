@@ -38,10 +38,8 @@ def displayed(page):
     return labels, curves
 
 
-@pytest.mark.parametrize("high_hz", [False, True])
 @pytest.mark.parametrize("filter_enabled", [True, False])
-def test_update_reading_matches_legacy(page, rng, high_hz, filter_enabled):
-    page.frequency_checkbox.setChecked(high_hz)
+def test_update_reading_matches_legacy(page, rng, filter_enabled):
     page.filter_checkbox.setChecked(filter_enabled)
     readings = [tuple(rng.normal(scale=5, size=6)) for _ in range(page.TRAIL_LENGTH + 37)]
 
@@ -49,7 +47,7 @@ def test_update_reading_matches_legacy(page, rng, high_hz, filter_enabled):
         page.update_reading(r)
 
     labels, x, history = legacy_display(
-        readings, 400 if high_hz else 100, page.TRAIL_LENGTH, filter_enabled
+        readings, 100, page.TRAIL_LENGTH, filter_enabled
     )
     shown_labels, curves = displayed(page)
     assert shown_labels == labels
@@ -78,7 +76,7 @@ def test_hidden_channel_hides_curve(page):
     strict=True,
     reason=(
         "Bogue connu : update_reading est appelé par ui_timer (40 ms = 25 Hz) "
-        "mais le filtre d'affichage suppose 100 Hz (400 Hz en haute fréquence) : "
+        "mais le filtre d'affichage suppose 100 Hz : "
         "la coupure réelle est ~4x plus basse que FILTER_CUTOFF_HZ."
     ),
 )
@@ -88,7 +86,6 @@ def test_display_filter_rate_matches_refresh_rate(qapp):
     win = MainWindow()
     try:
         refresh_hz = 1000 / win.ui_timer.interval()
-        assumed_hz = 400 if win.loadcell_page.frequency_checkbox.isChecked() else 100
-        assert refresh_hz == pytest.approx(assumed_hz)
+        assert refresh_hz == pytest.approx(win.loadcell_page.ASSUMED_DISPLAY_RATE_HZ)
     finally:
         win.deleteLater()

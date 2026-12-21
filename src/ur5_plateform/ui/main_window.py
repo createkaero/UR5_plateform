@@ -66,7 +66,6 @@ class MainWindow(QMainWindow):
         # --- VARIABLES LOAD CELL ---
         self.loadcell_worker = None
         self.recording = False  # le fichier lui-même appartient au thread loadcell
-        self.high_frequency = False
         # Calibration, décalages et activation de la compensation de la loadcell.
         # Immuable : remplacée en bloc (_update_compensation) et transmise au worker.
         self.compensation = CompensationConfig()
@@ -161,9 +160,6 @@ class MainWindow(QMainWindow):
         self.loadcell_page.calibration_request.connect(self._on_calibration_requested)
         self.loadcell_page.calibration_parameters_requested.connect(
             self._on_calibration_parameters_requested
-        )
-        self.loadcell_page.on_high_frequency_changed.connect(
-            self._on_high_frequency_changed
         )
         self.suivi_trajectoire.action_requested.connect(self._on_action_requested)
 
@@ -266,7 +262,6 @@ class MainWindow(QMainWindow):
         self.loadcell_worker = LoadcellWorker(
             host, port, robot_state=self._robot_state, compensation=self.compensation
         )
-        self.loadcell_worker.high_frequency = self.high_frequency
         self.loadcell_worker.connected_ok.connect(self._on_loadcell_connected_ok)
         self.loadcell_worker.connection_failed.connect(
             self._on_loadcell_connection_failed
@@ -325,10 +320,6 @@ class MainWindow(QMainWindow):
         config.AERO_START = START
         config.AERO_STOP = STOP
 
-    def _on_high_frequency_changed(self, state):
-        self.high_frequency = state
-        if self.loadcell_worker is not None:
-            self.loadcell_worker.high_frequency = state
 
     def rotation_entre_tcp(self, tcp1, tcp2):
 

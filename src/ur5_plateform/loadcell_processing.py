@@ -27,6 +27,7 @@ CSV_HEADER = [
     "Vrx",
     "Vry",
     "Vrz",
+    "pc_time_ns",
 ]
 
 
@@ -67,29 +68,37 @@ class WrenchState:
 # --- ENREGISTREMENT CSV ---
 
 
-class CsvRecorder:
-    """Écrit les lectures dans un CSV, à 100 Hz max sauf en mode haute fréquence."""
+def format_float(value):
+    """9 chiffres significatifs : relit exactement un float32 (données brutes du
+    M8128), sans les 17 chiffres de repr() ; environ 0.9 Go par heure à 1 kHz."""
+    return f"{value:.9g}"
 
-    MIN_INTERVAL_NS = 10_000_000  # 100 Hz
+
+class CsvRecorder:
+    """Écrit chaque échantillon dans un CSV (1000 lignes/s).
+
+    timestamp  : temps capteur en ns, tiré des numéros de paquet (1 ms
+                 exactement entre deux échantillons, trou si paquet perdu)
+    pc_time_ns : perf_counter_ns() à la réception, sur le thread loadcell
+                 (dérive entre horloges, délai de traitement)
+    Robot      : dernier état publié au moment du traitement de l'échantillon.
+    """
 
     def __init__(self, file):
         self._file = file
         self._writer = csv.writer(file)
         self._writer.writerow(CSV_HEADER)
-        self._last_ns = 0
 
     @classmethod
     def open(cls, path):
         """Ouvre (écrase) le fichier ; lève OSError si impossible."""
         return cls(open(path, "w", newline=""))
 
-    def record(self, now_ns, wrench, pose, speed, high_frequency=False):
-        """Retourne True si la ligne a été écrite."""
-        if not high_frequency and now_ns - self._last_ns < self.MIN_INTERVAL_NS:
-            return False
-        self._writer.writerow([now_ns, *wrench, *pose, *speed])
-        self._last_ns = now_ns
-        return True
+    def record(self, timestamp_ns, pc_time_ns, wrench, pose, speed):
+        floats = (*wrench, *pose, *speed)
+        self._writer.writerow(
+            [int(timestamp_ns), *(format_float(v) for v in floats), int(pc_time_ns)]
+        )
 
     def close(self):
         self._file.close()

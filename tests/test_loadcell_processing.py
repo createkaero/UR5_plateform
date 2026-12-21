@@ -118,10 +118,10 @@ class NewWorkerPath:
     """Même interface, branchée sur le vrai traitement par échantillon du
     thread loadcell (LoadcellWorker._handle_sample)."""
 
-    def __init__(self, clock, monkeypatch):
+    def __init__(self, clock):
         from ur5_plateform import loadcell
 
-        monkeypatch.setattr(loadcell.time, "perf_counter_ns", clock)
+        self.clock = clock  # réception, sur le thread loadcell
         self.pose = [0, 0, 0, 0, 0, 0]
         self.speed = [0, 0, 0, 0, 0, 0]
         self.worker = loadcell.LoadcellWorker(
@@ -131,17 +131,9 @@ class NewWorkerPath:
         )
         self._seq = 0
 
-    @property
-    def high_frequency(self):
-        return self.worker.high_frequency
-
-    @high_frequency.setter
-    def high_frequency(self, value):
-        self.worker.high_frequency = value
-
     def _on_loadcell_reading(self, reading):
         self._seq += 1
-        self.worker._handle_sample(self._seq / 1000, Frame(self._seq, reading))
+        self.worker._handle_sample(self._seq / 1000, Frame(self._seq, reading), self.clock())
 
     @property
     def _latest_tared(self):
@@ -215,23 +207,31 @@ def make_clock(steps_ns):
     return clock
 
 
-@pytest.mark.parametrize("high_frequency", [False, True])
-def test_worker_reading_path_matches_legacy(monkeypatch, high_frequency):
+def test_worker_reading_path_matches_legacy():
+    """Mêmes valeurs affichées ; CSV : chaque échantillon (comme l'ancien mode
+    « High Hz »), mêmes valeurs à 9 chiffres, temps capteur + temps PC."""
     steps = [2_500_000, 4_000_000, 12_000_000, 1_000_000, 10_000_000]
     old = LegacyMainWindow(make_clock(steps))
-    new = NewWorkerPath(make_clock(steps), monkeypatch)
+    new = NewWorkerPath(make_clock(steps))
     old_csv, new_csv = io.StringIO(), io.StringIO()
     old.start_recording(old_csv)
     new.start_recording(new_csv)
-    old.high_frequency = high_frequency
-    new.high_frequency = high_frequency
+    old.high_frequency = True
 
     old_out = run_scenario(old, np.random.default_rng(7))
     new_out = run_scenario(new, np.random.default_rng(7))
 
     assert_allclose(np.array(new_out), np.array(old_out), rtol=1e-12, atol=1e-12)
-    assert new_csv.getvalue() == old_csv.getvalue()
-    assert new_csv.getvalue().count("\n") > 10  # le scénario écrit bien des lignes
+    old_rows = list(csv.reader(io.StringIO(old_csv.getvalue())))
+    new_rows = list(csv.reader(io.StringIO(new_csv.getvalue())))
+    assert new_rows[0] == old_rows[0] + ["pc_time_ns"]
+    assert len(new_rows) == len(old_rows) == len(new_out) + 1
+    old_values = np.array([[float(v) for v in r[1:19]] for r in old_rows[1:]])
+    new_values = np.array([[float(v) for v in r[1:19]] for r in new_rows[1:]])
+    assert_allclose(new_values, old_values, rtol=5e-9, atol=1e-300)
+    # timestamp : temps capteur (1 ms par paquet) ; pc_time_ns : l'ancienne horloge
+    assert [int(r[0]) for r in new_rows[1:]] == [i * 1_000_000 for i in range(1, len(new_out) + 1)]
+    assert [int(r[19]) for r in new_rows[1:]] == [int(r[0]) for r in old_rows[1:]]
 
 
 # --- process / compensate ---
@@ -293,43 +293,38 @@ def test_csv_header_matches_what_analyses_reads():
     assert len(CSV_HEADER) == len(set(CSV_HEADER))
 
 
-def test_recorder_limits_to_100_hz():
+def test_recorder_writes_every_sample_with_both_times():
     buf = io.StringIO()
     rec = CsvRecorder(buf)
-    t0 = 5_000_000_000
-    times = [t0, t0 + 9_999_999, t0 + 10_000_000, t0 + 15_000_000, t0 + 20_000_000]
 
-    written = [rec.record(t, (0,) * 6, (0,) * 6, (0,) * 6) for t in times]
+    for i in range(3):  # 1 ms entre deux échantillons : plus de limite à 100 Hz
+        rec.record(i * 1_000_000, 5_000_000_000 + i * 999_000, (0.0,) * 6, (0,) * 6, (0,) * 6)
 
-    assert written == [True, False, True, False, True]
     rows = list(csv.reader(io.StringIO(buf.getvalue())))
     assert rows[0] == CSV_HEADER
-    assert [int(r[0]) for r in rows[1:]] == [times[0], times[2], times[4]]
+    assert [r[0] for r in rows[1:]] == ["0", "1000000", "2000000"]
+    assert [r[-1] for r in rows[1:]] == ["5000000000", "5000999000", "5001998000"]
 
 
-def test_recorder_high_frequency_writes_every_reading():
+def test_recorder_writes_nine_significant_digits():
     buf = io.StringIO()
     rec = CsvRecorder(buf)
-    times = [1_000, 2_000, 3_000]
-    assert all(rec.record(t, (0,) * 6, (0,) * 6, (0,) * 6, high_frequency=True) for t in times)
-    assert buf.getvalue().count("\n") == 4
+    f32 = float(np.float32(-7.63794))  # valeur brute du M8128 (float32)
+    wrench = (f32, 1 / 3, 1e-12, -123456789.123, 0.0, np.float64(2.5))
 
+    rec.record(0, 0, wrench, (0.8, 0, 0, 0, 0, 0), (0,) * 6)
 
-def test_recorder_rate_limit_counts_from_last_written_row():
-    """Après une ligne haute fréquence, la limite 100 Hz repart de cette ligne."""
-    rec = CsvRecorder(io.StringIO())
-    t0 = 5_000_000_000
-    assert rec.record(t0, (0,) * 6, (0,) * 6, (0,) * 6, high_frequency=True)
-    assert not rec.record(t0 + 5_000_000, (0,) * 6, (0,) * 6, (0,) * 6)
-    assert rec.record(t0 + 10_000_000, (0,) * 6, (0,) * 6, (0,) * 6)
-
+    row = buf.getvalue().splitlines()[1].split(",")
+    assert row[1:7] == ["-7.63793993", "0.333333333", "1e-12", "-123456789", "0", "2.5"]
+    assert float(np.float32(float(row[1]))) == f32  # relu exactement en float32
+    assert row[7] == "0.8"
 
 def test_recorded_file_is_readable_by_analyses(tmp_path):
     path = tmp_path / "loadcell.csv"
     rec = CsvRecorder.open(path)
     for i in range(3):
         wrench = tuple(np.float64(v) for v in range(i, i + 6))
-        rec.record(1_000_000_000 + i * 20_000_000, wrench, [0.1] * 6, [0.2] * 6)
+        rec.record(i * 1_000_000, 7_000_000 + i, wrench, [0.1] * 6, [0.2] * 6)
     rec.close()
 
     df = pd.read_csv(path)

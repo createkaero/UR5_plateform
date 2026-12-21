@@ -56,27 +56,29 @@ def start_recording(win, monkeypatch, path):
     win.loadcell_page.record_btn.click()
 
 
-def test_new_worker_gets_window_sources_and_settings(win, unstarted_workers):
+def test_new_worker_gets_window_sources(win, unstarted_workers):
     win._update_compensation(active=True)
-    win._on_high_frequency_changed(True)
 
     win._on_loadcell_connect_requested("host", 4008)
 
     (worker,) = unstarted_workers
     assert worker.robot_state == win._robot_state
     assert worker.compensation is win.compensation
-    assert worker.high_frequency is True
 
 
-def test_compensation_and_rate_changes_reach_running_worker(win):
+def test_compensation_changes_reach_running_worker(win):
     win.loadcell_worker = FakeLoadcellWorker()
 
     win._update_compensation(active=True)
-    win._on_high_frequency_changed(True)
 
     assert win.loadcell_worker.compensation is win.compensation
     assert win.compensation.active
-    assert win.loadcell_worker.high_frequency is True
+
+
+def test_no_high_hz_option_left(win):
+    """Le CSV reçoit toujours tous les échantillons : plus de case « High Hz »."""
+    assert not hasattr(win.loadcell_page, "frequency_checkbox")
+    assert not hasattr(win.loadcell_page, "on_high_frequency_changed")
 
 
 def test_recording_is_handed_to_the_worker(win, monkeypatch, tmp_path):

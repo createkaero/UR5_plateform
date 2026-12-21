@@ -268,7 +268,6 @@ class FakeLoadcellWorker(QObject):
         super().__init__()
         self.latest = None  # WrenchState
         self.compensation = None
-        self.high_frequency = False
         self.recording_requests = []  # CsvRecorder, ou None pour un arrêt
 
     def publish(self, raw, wrench=None, t=0.0):

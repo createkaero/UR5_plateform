@@ -143,10 +143,9 @@ def test_loadcell_sample_uses_latest_pose_for_compensation_and_csv(win, monkeypa
     buf = io.StringIO()
     worker.start_recording(CsvRecorder(buf))
     worker._apply_recorder_requests()
-    worker.high_frequency = True
     reading = (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)
 
-    worker._handle_sample(0.0, Frame(1, reading))
+    worker._handle_sample(0.0, Frame(1, reading), 0)
 
     expected = compensate(reading, POSE, win.compensation)
     assert list(worker.latest.wrench) == pytest.approx(list(expected))

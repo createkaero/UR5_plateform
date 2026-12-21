@@ -33,7 +33,6 @@ def run_worker(qapp, box, *, until, timeout_s=5.0, record=None):
     worker.connected_ok.connect(lambda: got.__setitem__("ok", got["ok"] + 1))
     worker.connection_failed.connect(got["failed"].append)
     if record is not None:  # chaque échantillon dans le CSV
-        worker.high_frequency = True
         assert worker.start_recording(CsvRecorder(record))
     worker.start()
     t0 = time.monotonic()
@@ -202,3 +201,23 @@ def test_low_pass_filter_attenuates_high_frequency():
 
     middle = slice(500, -500)  # ignore les effets de bord
     assert_allclose(out[middle], data[middle] - fast[middle, None], atol=0.02)
+
+
+def test_recording_from_the_box_runs_through_offline_analysis(qapp, box, tmp_path):
+    """Sans matériel : enregistrer, puis lancer analyses.py sur le fichier."""
+    import pandas as pd
+    from ur5_plateform import analyses
+
+    path = tmp_path / "rec.csv"
+    worker, got = run_worker(
+        qapp, box, until=lambda w, g: samples(w) >= 1500, record=open(path, "w", newline="")
+    )
+    worker.stop_polling()
+
+    df = pd.read_csv(path)
+    assert (df["timestamp"].diff().dropna() >= 1_000_000).all()  # 1 ms, trous possibles
+    assert df["pc_time_ns"].is_monotonic_increasing
+    analyses.analyse_loadcell(str(path), str(tmp_path), 8.8, 1.2, 0.1, 0.1, 0.1)
+    filtered = pd.read_csv(tmp_path / "rec_loadcell_filtre.csv")
+    assert len(filtered) == len(df) >= 1500
+    assert filtered["t"].iloc[1] == pytest.approx(0.001)

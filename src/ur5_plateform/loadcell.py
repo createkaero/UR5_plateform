@@ -54,7 +54,6 @@ class LoadcellWorker(QThread):
         self.robot_state = robot_state or (lambda: IDLE_STATE)
         # Remplacée en bloc par le thread GUI ; lue une fois par échantillon
         self.compensation = compensation or CompensationConfig()
-        self.high_frequency = False  # CSV : toutes les lectures, sinon 100 Hz max
         self.latest = None  # WrenchState, None avant le premier échantillon
         self._n = 0
         # Enregistrement : le fichier n'est écrit et fermé que sur ce thread.
@@ -129,26 +128,24 @@ class LoadcellWorker(QThread):
                 chunk = self.sock.recv(LOADCELL_RECV_BYTES)
                 if not chunk:
                     raise ConnectionError("Connexion fermée par le capteur.")
+                received_ns = time.perf_counter_ns()
                 self._apply_recorder_requests()
                 for frame in self.parser.feed(chunk):
                     t = self.tracker.update(frame.seq)
                     if t is not None:  # None : doublon
-                        self._handle_sample(t, frame)
+                        self._handle_sample(t, frame, received_ns)
             except Exception as e:
                 if self._running:
                     self.connection_failed.emit(str(e))
                 break
 
-    def _handle_sample(self, t, frame):
+    def _handle_sample(self, t, frame, received_ns):
+        """t : temps capteur (s) ; received_ns : perf_counter_ns() à la réception."""
         robot = self.robot_state() or IDLE_STATE
         wrench = process(frame.values, robot.pose, self.compensation)
         if self._recorder is not None:
             self._recorder.record(
-                time.perf_counter_ns(),
-                wrench,
-                robot.pose,
-                robot.speed,
-                high_frequency=self.high_frequency,
+                round(t * 1_000_000_000), received_ns, wrench, robot.pose, robot.speed
             )
         self._n += 1
         self.latest = WrenchState(t, frame.seq, self._n, frame.values, wrench)

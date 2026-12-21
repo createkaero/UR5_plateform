@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–5 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–6 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -469,7 +469,8 @@ stays: no data for 2 s ends the connection with `connection_failed`.
     missed packets leave a gap, strictly increasing. Same name and unit as
     today, so `analyses.py` (`_temps_depuis_timestamp`, `dt_robot`) works
     unchanged.
-  - `pc_time_ns`: `perf_counter_ns()` at receipt on the loadcell thread. It
+  - `pc_time_ns`: `perf_counter_ns()` at receipt on the loadcell thread, taken
+    once per `recv()` (the frames of one chunk arrived together), last column. It
     keeps a PC time reference for relating rows to the robot data, and lets the
     drift between the box's clock and the PC's (typically tens of ppm, roughly
     0.1–0.2 s per hour) and the processing delay be measured afterwards.
