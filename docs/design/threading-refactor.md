@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merge 1 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–2 done) · **Date:** 2026-12-21
 
 ## Summary
 

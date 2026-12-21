@@ -2,6 +2,7 @@
 
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
+from .robot_state import RobotState
 import rtde_control
 import rtde_receive
 import time
@@ -61,6 +62,10 @@ class RTDEReceiveWorker(QThread):
     publie que lorsqu'il change, soit au plus 500 fois par seconde sur un
     UR5e. Entre deux paquets, time.sleep libère le GIL pour les autres
     threads (GUI, loadcell).
+
+    Publication : `latest` (RobotState immuable, None avant le premier
+    paquet), lu à la demande par les autres threads. Le signal data_updated
+    n'alimente plus que les séquences, jusqu'à ce qu'elles lisent `latest`.
     """
 
     data_updated = pyqtSignal(object, object, object)
@@ -75,6 +80,7 @@ class RTDEReceiveWorker(QThread):
         self.robot_ip = robot_ip
         self.running = False
         self.rtde_r = None
+        self.latest = None  # RobotState, remplacé à chaque nouveau paquet
 
     def run(self):
         try:
@@ -100,6 +106,7 @@ class RTDEReceiveWorker(QThread):
                 pose = self.rtde_r.getActualTCPPose()
                 joints = self.rtde_r.getActualQ()
                 speed = self.rtde_r.getActualTCPSpeed()
+                self.latest = RobotState.now(pose, joints, speed)
                 self.data_updated.emit(pose, joints, speed)
 
             except Exception as e:

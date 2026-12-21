@@ -19,6 +19,7 @@ from ..loadcell_processing import CsvRecorder
 from ..loadcell_processing import WrenchProcessor
 from ..robot_workers import ActionWorker
 from ..robot_workers import ConnectWorker
+from ..robot_state import IDLE_STATE
 from ..robot_workers import RTDEReceiveWorker
 from scipy.spatial.transform import Rotation as R
 from ..sequences import AeroMesure
@@ -52,9 +53,6 @@ class MainWindow(QMainWindow):
         self.receive_worker = None
         self.action_worker = None
         self.tcp_list = []
-        self.pose = [0, 0, 0, 0, 0, 0]
-        self.speed = [0, 0, 0, 0, 0, 0]
-        self.joints = [0, 0, 0, 0, 0, 0]
         self.connection_lost = False
         # Connexions (signal, slot) de chaque séquence en cours, voir _start_sequence
         self._sequence_links = {}
@@ -134,18 +132,14 @@ class MainWindow(QMainWindow):
         root.addWidget(self.stack)
         self.setStatusBar(QStatusBar())
 
-        # --- GUI LOADCELL ---
+        # --- RAFRAÎCHISSEMENT DE L'AFFICHAGE ---
+        # Un seul timer pour tout l'affichage (robot et loadcell) : son coût
+        # dépend de ce qui est affiché, pas du débit des données.
         self._latest_tared = None
-        self.gui_timer = QTimer(self)
-        self.gui_timer.setInterval(80)  # 25 Hz
-        self.gui_timer.timeout.connect(self._refresh_gui)
-        self.gui_timer.start()
-
-        # --- Update Interface Robot Data ---
-        self.interface_timer = QTimer(self)
-        self.interface_timer.setInterval(40)  # 25 Hz
-        self.interface_timer.timeout.connect(self._on_update_interface)
-        self.interface_timer.start()
+        self.ui_timer = QTimer(self)
+        self.ui_timer.setInterval(40)  # 25 Hz
+        self.ui_timer.timeout.connect(self._on_ui_tick)
+        self.ui_timer.start()
 
         # --- SIGNALS ---
 
@@ -227,24 +221,26 @@ class MainWindow(QMainWindow):
         if self.receive_worker and self.receive_worker.isRunning():
             self.receive_worker.stop()
         self.receive_worker = RTDEReceiveWorker(self.robot_ip)
-        self.receive_worker.data_updated.connect(self._on_rtde_data)
         self.receive_worker.connection_lost.connect(self._on_connection_lost)
         self.receive_worker.connection_failed.connect(self._on_connection_failed)
         self.receive_worker.start()
         self.health_timer.start()
         self._go_to_page("Jog")
 
-    def _on_rtde_data(self, pose, joints, speed):
-        self.pose = pose
-        self.speed = speed
-        self.joints = joints
-        # self._check_velocity_safety(joints)
+    def _robot_state(self):
+        """Dernier état publié par le thread de réception (zéros avant les données)."""
+        worker = self.receive_worker
+        latest = worker.latest if worker is not None else None
+        return latest if latest is not None else IDLE_STATE
 
-    def _on_update_interface(self):
+    def _on_ui_tick(self):
+        state = self._robot_state()
         if self.stack.currentWidget() == self.jog_page:
-            self.jog_page.update_state(self.pose, self.joints)
+            self.jog_page.update_state(state.pose, state.joints)
         if self.stack.currentWidget() == self.suivi_trajectoire:
-            self.suivi_trajectoire.update_state(self.pose, self.joints)
+            self.suivi_trajectoire.update_state(state.pose, state.joints)
+        if self._latest_tared is not None:
+            self.loadcell_page.update_reading(self._latest_tared)
 
     def _on_connection_failed(self, message):
         self.connection_page.set_connecting(False)
@@ -318,7 +314,8 @@ class MainWindow(QMainWindow):
         self.high_frequency = state
 
     def _on_loadcell_reading(self, reading):
-        tared = self.wrench_processor.process(reading, self.pose)
+        robot = self._robot_state()
+        tared = self.wrench_processor.process(reading, robot.pose)
         self._latest_tared = tared
 
         # Enregistrement (100 Hz max, sauf en mode haute fréquence)
@@ -326,14 +323,10 @@ class MainWindow(QMainWindow):
             self.recorder.record(
                 time.perf_counter_ns(),
                 tared,
-                self.pose,
-                self.speed,
+                robot.pose,
+                robot.speed,
                 high_frequency=self.high_frequency,
             )
-
-    def _refresh_gui(self):
-        if self._latest_tared is not None:
-            self.loadcell_page.update_reading(self._latest_tared)
 
     def rotation_entre_tcp(self, tcp1, tcp2):
 
@@ -405,7 +398,7 @@ class MainWindow(QMainWindow):
         self._start_sequence(self.calib, loadcell=True)
 
     def _on_calibration_parameters_requested(self):
-        R_bt = R.from_rotvec(self.pose[3:6]).as_matrix()
+        R_bt = R.from_rotvec(self._robot_state().pose[3:6]).as_matrix()
         dlg = CalibrationParametersDialog(
             self.wrench_processor.settings,
             self.wrench_processor.cog,

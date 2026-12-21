@@ -93,6 +93,18 @@ def test_publishes_once_per_new_robot_packet(qapp, monkeypatch):
     assert all(0 < s <= 0.002 for s in sleeps)
 
 
+def test_latest_holds_the_last_packet(qapp, monkeypatch):
+    monkeypatch.setattr(robot_workers.time, "sleep", lambda s: None)
+    _patch_interface(monkeypatch, ScriptedReceive([0.000, 0.002, 0.002]))
+    worker = robot_workers.RTDEReceiveWorker("ip")
+    assert worker.latest is None
+
+    worker.run()
+
+    assert worker.latest.pose == (0.002, 0, 0, 0, 0, 0)
+    assert isinstance(worker.latest.joints, tuple)
+
+
 def test_connection_loss_detected_while_no_new_packet(qapp, monkeypatch):
     monkeypatch.setattr(robot_workers.time, "sleep", lambda s: None)
     _patch_interface(monkeypatch, ScriptedReceive([0.000] * 50))

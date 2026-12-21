@@ -68,7 +68,7 @@ def window(qapp, monkeypatch):
     win.calib = FakeCalibThread()
     win.receive_worker = FakeReceiveWorker()
     win.loadcell_worker = FakeLoadcellWorker()
-    win.wrench_processor.process((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), win.pose)
+    win.wrench_processor.process((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), win._robot_state().pose)
     yield win, messages
     win.rtde_c = None
     win.deleteLater()
@@ -129,5 +129,5 @@ def test_readings_are_compensated_after_calibration(window):
 
     win._on_loadcell_reading(reading)
 
-    assert_allclose(win._latest_tared, win.wrench_processor.compensate(reading, win.pose))
+    assert_allclose(win._latest_tared, win.wrench_processor.compensate(reading, win._robot_state().pose))
     assert not np.allclose(win._latest_tared, reading)

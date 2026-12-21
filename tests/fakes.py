@@ -192,6 +192,7 @@ class FakeReceiveWorker(QObject):
     """Porte le signal de RTDEReceiveWorker ; émis à la main par les tests."""
 
     data_updated = pyqtSignal(object, object, object)
+    latest = None  # RobotState, posé par les tests
 
 
 class FakeLoadcellWorker(QObject):

@@ -77,9 +77,9 @@ def test_hidden_channel_hides_curve(page):
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "Bogue connu : update_reading est appelé par gui_timer (80 ms = 12.5 Hz) "
+        "Bogue connu : update_reading est appelé par ui_timer (40 ms = 25 Hz) "
         "mais le filtre d'affichage suppose 100 Hz (400 Hz en haute fréquence) : "
-        "la coupure réelle est ~8x plus basse que FILTER_CUTOFF_HZ."
+        "la coupure réelle est ~4x plus basse que FILTER_CUTOFF_HZ."
     ),
 )
 def test_display_filter_rate_matches_refresh_rate(qapp):
@@ -87,7 +87,7 @@ def test_display_filter_rate_matches_refresh_rate(qapp):
 
     win = MainWindow()
     try:
-        refresh_hz = 1000 / win.gui_timer.interval()
+        refresh_hz = 1000 / win.ui_timer.interval()
         assumed_hz = 400 if win.loadcell_page.frequency_checkbox.isChecked() else 100
         assert refresh_hz == pytest.approx(assumed_hz)
     finally:

@@ -13,6 +13,7 @@ from ur5_plateform.loadcell_processing import CsvRecorder
 from ur5_plateform.loadcell_processing import FirstOrderLowPass
 from ur5_plateform.loadcell_processing import TrailHistory
 from ur5_plateform.loadcell_processing import WrenchProcessor
+from ur5_plateform.robot_state import RobotState
 import csv
 import io
 import math
@@ -128,6 +129,10 @@ class NewMainWindowPath:
             wrench_processor=WrenchProcessor(),
             _latest_tared=None,
             statusBar=lambda: SimpleNamespace(showMessage=lambda msg: None),
+        )
+        # MainWindow lit l'état robot publié par le worker de réception
+        self.win._robot_state = lambda: RobotState(
+            0.0, tuple(self.win.pose), (0.0,) * 6, tuple(self.win.speed)
         )
 
     def _on_loadcell_reading(self, reading):
