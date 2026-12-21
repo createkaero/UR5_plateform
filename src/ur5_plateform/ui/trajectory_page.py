@@ -20,7 +20,6 @@ import numpy as np
 
 
 class SuiviTrajectoire(QWidget):
-
     action_requested = pyqtSignal(tuple)
     index = 0
 

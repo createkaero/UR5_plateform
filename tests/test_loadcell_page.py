@@ -53,7 +53,9 @@ def test_every_sample_is_filtered_at_sensor_rate_and_plotted(page, rng, filter_e
     if filter_enabled:  # comme l'ancien filtre, mais à chaque échantillon à 1 kHz
         state = {c: None for c in CHANNELS}
         w_all = np.array([legacy_low_pass(state, row, RATE_HZ) for row in w_all])
-    assert [page.reading_labels[c].text() for c in CHANNELS] == [f"{v:.3f}" for v in w_all[-1]]
+    assert [page.reading_labels[c].text() for c in CHANNELS] == [
+        f"{v:.3f}" for v in w_all[-1]
+    ]
     history_t, history_w = page.history.view()
     assert_allclose(history_t, t_all)
     assert_allclose(history_w, w_all, rtol=1e-12, atol=1e-12)
@@ -99,7 +101,10 @@ def test_labels_update_without_redrawing_the_plot(page, rng):
 
 def drawn_style(page):
     """(largeur du trait, anticrénelage) réellement passés aux courbes tracées."""
-    return {(c.curve.opts["pen"].widthF(), c.curve.opts["antialias"]) for c in page.curves.values()}
+    return {
+        (c.curve.opts["pen"].widthF(), c.curve.opts["antialias"])
+        for c in page.curves.values()
+    }
 
 
 def test_curve_style_follows_filter(page):
@@ -107,7 +112,9 @@ def test_curve_style_follows_filter(page):
     moyennes (filtre actif), 1 px anticrénelé pour les 10 000 points sinon
     (un trait de 2 px y coûtait 60 à 150 ms)."""
     assert page.filter_checkbox.isChecked()  # par défaut
-    page.update_samples(np.arange(3) / RATE_HZ, np.ones((3, 6)))  # sans données, rien n'est tracé
+    page.update_samples(
+        np.arange(3) / RATE_HZ, np.ones((3, 6))
+    )  # sans données, rien n'est tracé
     assert drawn_style(page) == {(2.0, False)}
 
     page.filter_checkbox.setChecked(False)
@@ -191,7 +198,9 @@ def test_display_filter_cutoff_matches_its_setting(page):
     for chunk in np.array_split(np.arange(tau_samples), 5):  # par lots, comme le timer
         page.update_samples(t[chunk], np.ones((len(chunk), 6)))
 
-    assert float(page.reading_labels["Fx"].text()) == pytest.approx(1 - math.exp(-1), abs=0.01)
+    assert float(page.reading_labels["Fx"].text()) == pytest.approx(
+        1 - math.exp(-1), abs=0.01
+    )
 
 
 def test_toggling_filter_resets_its_state(page):

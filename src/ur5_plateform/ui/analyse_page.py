@@ -53,7 +53,6 @@ class AnalyseThread(QThread):
 
 
 class PageAnalyse(QWidget):
-
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Analyse de données")

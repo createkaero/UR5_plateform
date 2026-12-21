@@ -98,7 +98,9 @@ def test_wrong_length_is_rejected():
 def test_resync_finds_a_header_inside_a_rejected_frame():
     """Un faux en-tête suivi, moins de 31 octets plus loin, d'une vraie trame."""
     parser = M8128FrameParser()
-    fake_start = b"\xaa\x55\x00\x1b\x00\x09" + b"\x01" * 4  # longueur plausible, SUM faux
+    fake_start = (
+        b"\xaa\x55\x00\x1b\x00\x09" + b"\x01" * 4
+    )  # longueur plausible, SUM faux
 
     got = parser.feed(fake_start + frames(5, 6))
 
@@ -271,7 +273,12 @@ def test_rate_not_taken_fails(fast):
 
 @pytest.mark.parametrize(
     "reply",
-    ["ACK+SMPF=1000$ERROR\r\n", "ACK+SMPR=1000$OK\r\n", "ACK+SMPF=abc$OK\r\n", "garbage\r\n"],
+    [
+        "ACK+SMPF=1000$ERROR\r\n",
+        "ACK+SMPR=1000$OK\r\n",
+        "ACK+SMPF=abc$OK\r\n",
+        "garbage\r\n",
+    ],
 )
 def test_unexpected_reply_fails(fast, reply):
     sock = ScriptedSocket({"AT+SMPF=?": reply})

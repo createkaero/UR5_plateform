@@ -24,7 +24,9 @@ def default_rotation_never_modified():
     """La calibration produit sa propre rotation : la valeur par défaut est constante."""
     saved = config.DEFAULT_R_LC_TO_TCP.copy()
     yield
-    assert np.array_equal(config.DEFAULT_R_LC_TO_TCP, saved), "DEFAULT_R_LC_TO_TCP modifié"
+    assert np.array_equal(config.DEFAULT_R_LC_TO_TCP, saved), (
+        "DEFAULT_R_LC_TO_TCP modifié"
+    )
 
 
 @pytest.fixture

@@ -586,9 +586,9 @@ class JogPage(QWidget):
             self.joint_limit_bars[i].setValue(int(ratio * 1000))
             near = ratio < 0.05 or ratio > 0.95
             if near:
-                style = "QProgressBar::chunk " "{ background-color:#ef5350; }"
+                style = "QProgressBar::chunk { background-color:#ef5350; }"
             else:
-                style = "QProgressBar::chunk " "{ background-color:#66bb6a; }"
+                style = "QProgressBar::chunk { background-color:#66bb6a; }"
 
             self.joint_limit_bars[i].setStyleSheet(style)
             self.joint_limit_labels[i].setText(f"{np.degrees(angle):6.1f}°")

@@ -56,7 +56,9 @@ def test_processes_and_records_every_validated_sample_in_order(qapp, box):
     box.garbage_every = 5  # octets parasites qui cassent une trame
     csv_file = KeepOpen()
 
-    worker, got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 300, record=csv_file)
+    worker, got = run_worker(
+        qapp, box, until=lambda w, g: samples(w) >= 300, record=csv_file
+    )
     worker.stop_polling()
     qapp.processEvents()
 
@@ -105,7 +107,13 @@ def test_wrong_rate_is_corrected_once(qapp, box):
     worker, _got = run_worker(qapp, box, until=lambda w, g: samples(w))
     worker.stop_polling()
 
-    assert box.commands[:5] == ["AT+GSD=STOP", "AT+SMPF=?", "AT+SMPF=1000", "AT+SMPF=?", "AT+GSD"]
+    assert box.commands[:5] == [
+        "AT+GSD=STOP",
+        "AT+SMPF=?",
+        "AT+SMPF=1000",
+        "AT+SMPF=?",
+        "AT+GSD",
+    ]
     assert box.rate_hz == 1000
     assert worker.sample_rate_written is True
 
@@ -142,7 +150,10 @@ def test_connection_refused_reports_failure_and_closes_recording(qapp):
     csv_file = KeepOpen()
 
     worker, got = run_worker(
-        qapp, type("B", (), {"port": port}), until=lambda w, g: g["failed"], record=csv_file
+        qapp,
+        type("B", (), {"port": port}),
+        until=lambda w, g: g["failed"],
+        record=csv_file,
     )
     worker.wait(3000)
 
@@ -182,6 +193,7 @@ def test_stop_then_start_before_the_worker_reacts_keeps_the_new_file():
     assert a.closed_by_worker and not hasattr(b, "closed_by_worker")
     assert worker._recorder is not None
 
+
 def test_low_pass_filter_keeps_dc_and_shape():
     data = np.tile(np.array(VALUES), (2000, 1))
 
@@ -210,7 +222,9 @@ def test_recording_from_the_box_runs_through_offline_analysis(qapp, box, tmp_pat
 
     path = tmp_path / "rec.csv"
     with open(path, "w", newline="") as f:  # le worker le ferme aussi en s'arrêtant
-        worker, _got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 1500, record=f)
+        worker, _got = run_worker(
+            qapp, box, until=lambda w, g: samples(w) >= 1500, record=f
+        )
         worker.stop_polling()
 
     df = pd.read_csv(path)

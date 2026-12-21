@@ -50,9 +50,7 @@ def random_gravity_model(rng):
 
 def model_reading(rv, Rlc, *models):
     """Lecture brute que produiraient les modèles (somme) à l'orientation rv."""
-    return sum(
-        synth_readings([rv], Rlc, m.b_f, m.w, m.b_t, m.r)[0] for m in models
-    )
+    return sum(synth_readings([rv], Rlc, m.b_f, m.w, m.b_t, m.r)[0] for m in models)
 
 
 # --- Équivalence avec l'ancienne implémentation ---
@@ -121,9 +119,7 @@ def test_external_force_expressed_in_base_frame(rng):
     F_ext_base = np.array([3.0, -1.0, 12.0])
     M_ext_base = np.array([0.2, 0.4, -0.1])
     # Effort externe mesuré dans le repère loadcell (moment à l'origine loadcell)
-    ext_lc = np.concatenate(
-        [Rlc.T @ R_bt.T @ F_ext_base, Rlc.T @ R_bt.T @ M_ext_base]
-    )
+    ext_lc = np.concatenate([Rlc.T @ R_bt.T @ F_ext_base, Rlc.T @ R_bt.T @ M_ext_base])
 
     reading = model_reading(rv, Rlc, EMPTY, PAYLOAD) + ext_lc
     out = compensate_wrench(reading, R_bt, Rlc, EMPTY, PAYLOAD, np.zeros(3))
@@ -197,7 +193,10 @@ def test_compensate_with_config_matches_legacy(rng):
     cog = np.array([0.006, -0.01, 0.06])
     Rlc = config.DEFAULT_R_LC_TO_TCP
     cfg = CompensationConfig(
-        empty=EMPTY, payload=PAYLOAD, cog=cog, settings=CalibrationSettings(ref_mode="cog")
+        empty=EMPTY,
+        payload=PAYLOAD,
+        cog=cog,
+        settings=CalibrationSettings(ref_mode="cog"),
     )
     reading = tuple(rng.normal(scale=10, size=6))
 

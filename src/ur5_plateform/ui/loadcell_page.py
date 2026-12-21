@@ -55,8 +55,12 @@ class LoadcellPage(QWidget):
 
         # Passe-bas (affichage seulement), appliqué à chaque échantillon à la
         # vraie cadence du capteur
-        self.display_filter = BatchLowPass(self.FILTER_CUTOFF_HZ, LOADCELL_SAMPLE_RATE_HZ)
-        self.history = SampleRing(self.PLOT_WINDOW_S * LOADCELL_SAMPLE_RATE_HZ, len(self.CHANNELS))
+        self.display_filter = BatchLowPass(
+            self.FILTER_CUTOFF_HZ, LOADCELL_SAMPLE_RATE_HZ
+        )
+        self.history = SampleRing(
+            self.PLOT_WINDOW_S * LOADCELL_SAMPLE_RATE_HZ, len(self.CHANNELS)
+        )
         root = QHBoxLayout(self)
 
         # --- PANNEAU GAUCHE ---
@@ -203,7 +207,9 @@ class LoadcellPage(QWidget):
         # Axe x fixe (temps relatif au dernier échantillon) : pyqtgraph ne
         # reconstruit pas l'axe et la grille verticale à chaque
         # rafraîchissement, comme il le fait quand l'axe défile (~15 %)
-        self.plot_widget.setXRange(-self.PLOT_WINDOW_S, 0, padding=0)  # coupe aussi l'autorange en x
+        self.plot_widget.setXRange(
+            -self.PLOT_WINDOW_S, 0, padding=0
+        )  # coupe aussi l'autorange en x
         self.plot_widget.setMouseEnabled(x=False, y=True)
         self.plot_widget.setLabel("left", "Value")
         self.plot_widget.showGrid(x=True, y=True, alpha=0.3)

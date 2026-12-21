@@ -161,7 +161,9 @@ def stop_stream_and_drain(sock):
         if not chunk:
             raise ConnectionError("Connexion fermée par le capteur.")
         if time.monotonic() - t0 > DRAIN_MAX_S:
-            raise M8128Error("Le M8128 continue d'envoyer des données après AT+GSD=STOP.")
+            raise M8128Error(
+                "Le M8128 continue d'envoyer des données après AT+GSD=STOP."
+            )
 
 
 def read_reply(sock, command: str) -> str:
@@ -194,7 +196,9 @@ def query_sample_rate(sock) -> float:
     try:
         return float(reply)
     except ValueError:
-        raise M8128Error(f"Fréquence illisible dans la réponse du M8128 : {reply!r}") from None
+        raise M8128Error(
+            f"Fréquence illisible dans la réponse du M8128 : {reply!r}"
+        ) from None
 
 
 def ensure_sample_rate(sock, rate_hz) -> bool:

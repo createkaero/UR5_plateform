@@ -132,7 +132,9 @@ def test_plot_is_redrawn_every_other_tick(win, monkeypatch):
     """Graphe à 12.5 Hz (80 ms) ; les valeurs affichées restent à 25 Hz."""
     got = []
     monkeypatch.setattr(
-        win.loadcell_page, "update_samples", lambda t, w, draw, plot: got.append((draw, plot))
+        win.loadcell_page,
+        "update_samples",
+        lambda t, w, draw, plot: got.append((draw, plot)),
     )
     win.loadcell_worker = FakeLoadcellWorker()
     win._go_to_page("Loadcell")
@@ -157,6 +159,7 @@ def test_connecting_the_loadcell_clears_the_plot(win, monkeypatch):
 
     assert win.loadcell_page.history.count == 0
 
+
 def test_loadcell_sample_uses_latest_pose_for_compensation_and_csv(win, monkeypatch):
     """Le thread loadcell lit l'état robot de la fenêtre pour chaque échantillon."""
     from ur5_plateform.compensation import GravityModel
@@ -177,8 +180,12 @@ def test_loadcell_sample_uses_latest_pose_for_compensation_and_csv(win, monkeypa
             pass
 
     monkeypatch.setattr(main_window, "LoadcellWorker", UnstartedWorker)
-    model = GravityModel(b_f=[0.5, 0, 0], w=[0, 0, -4.0], b_t=[0, 0.1, 0], r=[0, 0, 0.02])
-    win._update_compensation(empty=model, payload=model, active=True)  # dépend de la pose
+    model = GravityModel(
+        b_f=[0.5, 0, 0], w=[0, 0, -4.0], b_t=[0, 0.1, 0], r=[0, 0, 0.02]
+    )
+    win._update_compensation(
+        empty=model, payload=model, active=True
+    )  # dépend de la pose
     win._on_loadcell_connect_requested("host", 4008)
     (worker,) = created
     win.receive_worker = FakeReceiveWorker()

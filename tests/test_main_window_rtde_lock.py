@@ -85,7 +85,15 @@ def gui_actions(win):
     }
 
 
-ACTIONS = ["health", "freehand on", "freehand off", "tcp", "moveL check", "moveJ check", "IK"]
+ACTIONS = [
+    "health",
+    "freehand on",
+    "freehand off",
+    "tcp",
+    "moveL check",
+    "moveJ check",
+    "IK",
+]
 
 
 @pytest.mark.parametrize("action", ACTIONS)

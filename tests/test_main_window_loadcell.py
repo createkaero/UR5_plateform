@@ -138,7 +138,9 @@ def test_loadcell_failure_ends_recording_in_the_ui(win, monkeypatch, tmp_path):
     assert win.test_warnings == ["Connexion fermée par le capteur."]
 
 
-def test_reconnecting_ends_recording_with_the_old_worker(win, monkeypatch, tmp_path, unstarted_workers):
+def test_reconnecting_ends_recording_with_the_old_worker(
+    win, monkeypatch, tmp_path, unstarted_workers
+):
     old = FakeLoadcellWorker()
     win.loadcell_worker = old
     start_recording(win, monkeypatch, tmp_path / "a.csv")

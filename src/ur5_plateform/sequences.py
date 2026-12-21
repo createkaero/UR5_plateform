@@ -111,7 +111,10 @@ class RobotSequence(QThread):
             if self.isInterruptionRequested():
                 return False
             state = self.robot_state()
-            if state is not None and self.clock() - state.timestamp <= self.STALE_AFTER_S:
+            if (
+                state is not None
+                and self.clock() - state.timestamp <= self.STALE_AFTER_S
+            ):
                 return True
             if waited_ms >= self.FIRST_DATA_TIMEOUT_S * 1000:
                 raise RobotDataLost("Aucune donnée du robot : séquence annulée.")
@@ -142,7 +145,10 @@ class RobotSequence(QThread):
             self.fresh_state()
             with self.lock:
                 status = self.rtde_c.getAsyncOperationProgressEx()
-                done = status.changeCount() != token and not status.isAsyncOperationRunning()
+                done = (
+                    status.changeCount() != token
+                    and not status.isAsyncOperationRunning()
+                )
                 if done and self.rtde_c.isSteady():
                     return True
             if waited_ms >= self.MOVE_TIMEOUT_S * 1000:
@@ -155,7 +161,13 @@ class InertiaMesure(RobotSequence):
     inertia_done = pyqtSignal()
 
     def __init__(
-        self, rtde_c, lock, vitesse_cible, acceleration_cible, robot_state=None, parent=None
+        self,
+        rtde_c,
+        lock,
+        vitesse_cible,
+        acceleration_cible,
+        robot_state=None,
+        parent=None,
     ):
         super().__init__(rtde_c, lock, robot_state, parent)
         self.vitesse_cible = vitesse_cible
@@ -278,16 +290,22 @@ class LoadcellTare(RobotSequence):
             if state.n != last_n:
                 last_n, last_change = state.n, self.clock()
             elif self.clock() - last_change > self.LOADCELL_STALE_S:
-                raise SequenceError("Données de la loadcell perdues : calibration arrêtée.")
+                raise SequenceError(
+                    "Données de la loadcell perdues : calibration arrêtée."
+                )
             if not self.interruptible_sleep(self.POLL_MS):
                 return None
 
     def _run_empty(self):
         if not self._measure_poses():
             return
-        self.R_lc_to_tcp = self.calc_R_LC_TO_TCP(self.LoadCell_Data, self.TCP_horientation)
+        self.R_lc_to_tcp = self.calc_R_LC_TO_TCP(
+            self.LoadCell_Data, self.TCP_horientation
+        )
         self.empty = GravityModel(
-            *estimer_biais_et_gravite(self.LoadCell_Data, self.TCP_horientation, self.R_lc_to_tcp)
+            *estimer_biais_et_gravite(
+                self.LoadCell_Data, self.TCP_horientation, self.R_lc_to_tcp
+            )
         )
         self.Calibration_Data.emit(CalibrationResult(self.R_lc_to_tcp, self.empty))
 
@@ -302,7 +320,9 @@ class LoadcellTare(RobotSequence):
             for reading, rotvec in zip(self.LoadCell_Data, self.TCP_horientation)
         ]
         payload = GravityModel(
-            *estimer_biais_et_gravite(self.LoadCell_Data, self.TCP_horientation, self.R_lc_to_tcp)
+            *estimer_biais_et_gravite(
+                self.LoadCell_Data, self.TCP_horientation, self.R_lc_to_tcp
+            )
         )
         self.Calibration_Data.emit(CalibrationResult(self.R_lc_to_tcp, payload))
 

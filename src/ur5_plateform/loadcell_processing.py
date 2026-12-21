@@ -102,6 +102,7 @@ class RunningMean:
             self._sum = self._buf.sum(axis=0)
         return tuple(float(v) for v in self._sum / self.window)
 
+
 # --- ENREGISTREMENT CSV ---
 
 
@@ -244,5 +245,7 @@ def block_mean(t, y, block, first_index):
         starts = np.concatenate(([0], starts))
     counts = np.diff(np.append(starts, n))
     t_mean = np.add.reduceat(t, starts) / counts
-    y_mean = np.add.reduceat(y, starts, axis=0) / counts.reshape((-1,) + (1,) * (y.ndim - 1))
+    y_mean = np.add.reduceat(y, starts, axis=0) / counts.reshape(
+        (-1,) + (1,) * (y.ndim - 1)
+    )
     return t_mean, y_mean

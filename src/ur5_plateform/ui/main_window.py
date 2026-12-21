@@ -317,7 +317,9 @@ class MainWindow(QMainWindow):
 
     def _on_loadcell_calibrated(self):
         r_2 = self.compensation.payload.r
-        self._update_compensation(cog=np.asarray(r_2, float).copy())  # repère loadcell, en m
+        self._update_compensation(
+            cog=np.asarray(r_2, float).copy()
+        )  # repère loadcell, en m
         QMessageBox.warning(self, "LoadCell", "Calibration à terminée avec succès!!!")
         self.loadcell_page.calibration_done(True)
         R_lc_to_tcp = self.compensation.R_lc_to_tcp
@@ -343,7 +345,6 @@ class MainWindow(QMainWindow):
         config.AERO_START = START
         config.AERO_STOP = STOP
 
-
     def rotation_entre_tcp(self, tcp1, tcp2):
 
         R1 = R.from_rotvec(tcp1)
@@ -363,7 +364,6 @@ class MainWindow(QMainWindow):
         worker = self.receive_worker
         return worker.latest if worker is not None else None
 
-
     def _start_sequence(self, seq, *, loadcell=False):
         """Vérifie les préconditions puis démarre la séquence (False si refusée).
 
@@ -381,7 +381,9 @@ class MainWindow(QMainWindow):
             # isSteady() est toujours faux en mode freehand : la séquence ne
             # verrait jamais la fin d'un mouvement
             QMessageBox.warning(
-                self, "Séquence", "Désactivez le mode freehand avant de lancer une séquence."
+                self,
+                "Séquence",
+                "Désactivez le mode freehand avant de lancer une séquence.",
             )
             return False
         if seq not in self._sequences_watched:  # la calibration redémarre le même objet
@@ -392,7 +394,6 @@ class MainWindow(QMainWindow):
 
     def _on_sequence_failed(self, message):
         QMessageBox.warning(self, "Séquence", message)
-
 
     def _on_calibration_requested(self):
         calib = getattr(self, "calib", None)
@@ -537,7 +538,10 @@ class MainWindow(QMainWindow):
             # Nouvelle calibration : la compensation précédente mélangerait
             # l'ancien objet et la nouvelle passe à vide ; elle reprend à la fin.
             self._update_compensation(
-                R_lc_to_tcp=result.R_lc_to_tcp, empty=result.model, payload=None, active=False
+                R_lc_to_tcp=result.R_lc_to_tcp,
+                empty=result.model,
+                payload=None,
+                active=False,
             )
             self.calibration_a_vide_faite = True
             QMessageBox.warning(
@@ -568,7 +572,9 @@ class MainWindow(QMainWindow):
                 return
             if worker is None or not worker.start_recording(recorder):
                 recorder.close()
-                QMessageBox.warning(self, "Enregistrement CSV", "Loadcell non connectée.")
+                QMessageBox.warning(
+                    self, "Enregistrement CSV", "Loadcell non connectée."
+                )
                 self._reset_record_button()
                 return
             self.recording = True
@@ -670,7 +676,7 @@ class MainWindow(QMainWindow):
                     self.action_worker.start()
 
                 self.statusBar().showMessage(
-                    "Vitesse coupée automatiquement : " "limite de joint approchée"
+                    "Vitesse coupée automatiquement : limite de joint approchée"
                 )
                 break
 
@@ -851,7 +857,9 @@ class MainWindow(QMainWindow):
                     rtde_c.teachMode()
                 else:
                     rtde_c.endTeachMode()
-            self.statusBar().showMessage("Mode freehand activé" if enabled else "Connecté")
+            self.statusBar().showMessage(
+                "Mode freehand activé" if enabled else "Connecté"
+            )
 
         except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.critical(self, "Mode freehand", str(e))

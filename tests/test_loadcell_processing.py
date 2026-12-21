@@ -111,8 +111,27 @@ class LegacyMainWindow:
         self.csv_file = file
         self.csv_writer = csv.writer(self.csv_file)
         self.csv_writer.writerow(
-            ["timestamp", "Fx", "Fy", "Fz", "Mx", "My", "Mz", "X", "Y", "Z",
-             "Rx", "Ry", "Rz", "Vx", "Vy", "Vz", "Vrx", "Vry", "Vrz"]
+            [
+                "timestamp",
+                "Fx",
+                "Fy",
+                "Fz",
+                "Mx",
+                "My",
+                "Mz",
+                "X",
+                "Y",
+                "Z",
+                "Rx",
+                "Ry",
+                "Rz",
+                "Vx",
+                "Vy",
+                "Vz",
+                "Vrx",
+                "Vry",
+                "Vrz",
+            ]
         )
         self.recording = True
 
@@ -130,13 +149,17 @@ class NewWorkerPath:
         self.worker = loadcell.LoadcellWorker(
             "host",
             0,
-            robot_state=lambda: RobotState(0.0, tuple(self.pose), (0.0,) * 6, tuple(self.speed)),
+            robot_state=lambda: RobotState(
+                0.0, tuple(self.pose), (0.0,) * 6, tuple(self.speed)
+            ),
         )
         self._seq = 0
 
     def _on_loadcell_reading(self, reading):
         self._seq += 1
-        self.worker._handle_sample(self._seq / 1000, Frame(self._seq, reading), self.clock())
+        self.worker._handle_sample(
+            self._seq / 1000, Frame(self._seq, reading), self.clock()
+        )
 
     @property
     def _latest_tared(self):
@@ -146,7 +169,9 @@ class NewWorkerPath:
         self.update(active=True)
 
     def update(self, **changes):
-        self.worker.compensation = dataclasses.replace(self.worker.compensation, **changes)
+        self.worker.compensation = dataclasses.replace(
+            self.worker.compensation, **changes
+        )
 
     def start_recording(self, file):
         assert self.worker.start_recording(CsvRecorder(file))
@@ -175,7 +200,10 @@ def run_scenario(path, rng):
         feed(3)
     for mode in ("loadcell", "custom"):
         set_calibration(
-            path, settings=CalibrationSettings(ref_mode=mode, custom_point=rng.normal(size=3))
+            path,
+            settings=CalibrationSettings(
+                ref_mode=mode, custom_point=rng.normal(size=3)
+            ),
         )
         feed(5)
     return outputs
@@ -193,7 +221,10 @@ def set_calibration(path, settings=None, empty=None, payload=None, cog=None):
         if empty is not None:
             path.b_f, path.w, path.b_t, path.r = empty.b_f, empty.w, empty.b_t, empty.r
             path.b_f_2, path.w_2, path.b_t_2, path.r_2 = (
-                payload.b_f, payload.w, payload.b_t, payload.r
+                payload.b_f,
+                payload.w,
+                payload.b_t,
+                payload.r,
             )
             path.cog_measured = cog
 
@@ -233,7 +264,9 @@ def test_worker_reading_path_matches_legacy():
     new_values = np.array([[float(v) for v in r[1:19]] for r in new_rows[1:]])
     assert_allclose(new_values, old_values, rtol=5e-9, atol=1e-300)
     # timestamp : temps capteur (1 ms par paquet) ; pc_time_ns : l'ancienne horloge
-    assert [int(r[0]) for r in new_rows[1:]] == [i * 1_000_000 for i in range(1, len(new_out) + 1)]
+    assert [int(r[0]) for r in new_rows[1:]] == [
+        i * 1_000_000 for i in range(1, len(new_out) + 1)
+    ]
     assert [int(r[19]) for r in new_rows[1:]] == [int(r[0]) for r in old_rows[1:]]
 
 
@@ -241,7 +274,9 @@ def test_worker_reading_path_matches_legacy():
 
 
 def test_raw_reading_passes_through_before_activation():
-    out = process((1.0, 2.0, 3.0, 4.0, 5.0, 6.0), [0, 0, 0, 0.1, 0.2, 0.3], CompensationConfig())
+    out = process(
+        (1.0, 2.0, 3.0, 4.0, 5.0, 6.0), [0, 0, 0, 0.1, 0.2, 0.3], CompensationConfig()
+    )
     assert out == (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     assert isinstance(out, tuple)
     assert all(type(v) is float for v in out)
@@ -273,7 +308,9 @@ def test_compensation_uses_the_config_rotation(rng):
     reading = tuple(rng.normal(size=6))
 
     before = compensate(reading, pose, cfg)
-    after = compensate(reading, pose, dataclasses.replace(cfg, R_lc_to_tcp=random_rotation(rng)))
+    after = compensate(
+        reading, pose, dataclasses.replace(cfg, R_lc_to_tcp=random_rotation(rng))
+    )
 
     assert not np.allclose(before, after)
     assert_allclose(cfg.R_lc_to_tcp, config.DEFAULT_R_LC_TO_TCP)
@@ -286,6 +323,7 @@ def test_config_is_immutable_and_defaults_are_not_shared():
     a.R_lc_to_tcp[0, 0] = 5.0
     assert b.R_lc_to_tcp[0, 0] != 5.0
     assert config.DEFAULT_R_LC_TO_TCP[0, 0] != 5.0
+
 
 # --- RunningMean (moyenne de calibration) ---
 
@@ -303,7 +341,9 @@ def test_running_mean_slides_over_last_window(rng):
     out = [m.add(row) for row in data]
 
     for k in (49, 50, 99, 150, 236):
-        assert_allclose(out[k], data[k - 49 : k + 1].mean(axis=0), rtol=1e-12, atol=1e-12)
+        assert_allclose(
+            out[k], data[k - 49 : k + 1].mean(axis=0), rtol=1e-12, atol=1e-12
+        )
     assert all(type(v) is float for v in out[-1])
 
 
@@ -320,13 +360,17 @@ def test_worker_publishes_raw_mean():
 
     # Décalages manuels : la lecture traitée diffère de la brute
     offsets = CalibrationSettings(offsets=np.full(6, 100.0))
-    worker = LoadcellWorker("host", 0, compensation=CompensationConfig(settings=offsets))
+    worker = LoadcellWorker(
+        "host", 0, compensation=CompensationConfig(settings=offsets)
+    )
     for seq in range(1, RunningMean.WINDOW + 1):
         worker._handle_sample(seq / 1000, Frame(seq, (float(seq),) * 6), 0)
         if seq == RunningMean.WINDOW - 1:
             assert worker.latest.raw_mean is None
 
-    assert worker.latest.raw_mean == pytest.approx(((RunningMean.WINDOW + 1) / 2,) * 6)  # brute
+    assert worker.latest.raw_mean == pytest.approx(
+        ((RunningMean.WINDOW + 1) / 2,) * 6
+    )  # brute
     assert worker.latest.wrench[0] == RunningMean.WINDOW + 100.0
 
 
@@ -334,7 +378,9 @@ def test_worker_queues_processed_samples_for_display():
     from ur5_plateform.loadcell import LoadcellWorker
 
     offsets = CalibrationSettings(offsets=np.full(6, 100.0))
-    worker = LoadcellWorker("host", 0, compensation=CompensationConfig(settings=offsets))
+    worker = LoadcellWorker(
+        "host", 0, compensation=CompensationConfig(settings=offsets)
+    )
     for seq in (1, 2, 3):
         worker._handle_sample(seq / 1000, Frame(seq, (float(seq),) * 6), 0)
 
@@ -370,7 +416,9 @@ def test_recorder_writes_every_sample_with_both_times():
     rec = CsvRecorder(buf)
 
     for i in range(3):  # 1 ms entre deux échantillons : plus de limite à 100 Hz
-        rec.record(i * 1_000_000, 5_000_000_000 + i * 999_000, (0.0,) * 6, (0,) * 6, (0,) * 6)
+        rec.record(
+            i * 1_000_000, 5_000_000_000 + i * 999_000, (0.0,) * 6, (0,) * 6, (0,) * 6
+        )
 
     rows = list(csv.reader(io.StringIO(buf.getvalue())))
     assert rows[0] == CSV_HEADER
@@ -390,6 +438,7 @@ def test_recorder_writes_nine_significant_digits():
     assert row[1:7] == ["-7.63793993", "0.333333333", "1e-12", "-123456789", "0", "2.5"]
     assert float(np.float32(float(row[1]))) == f32  # relu exactement en float32
     assert row[7] == "0.8"
+
 
 def test_recorded_file_is_readable_by_analyses(tmp_path):
     path = tmp_path / "loadcell.csv"
@@ -495,7 +544,9 @@ def test_ring_batch_larger_than_capacity_and_clear():
 
 def test_ring_total_counts_every_sample_since_clear():
     ring = SampleRing(4, n_channels=1)
-    ring.extend(np.arange(10.0), np.arange(10.0)[:, None])  # lot plus grand que la capacité
+    ring.extend(
+        np.arange(10.0), np.arange(10.0)[:, None]
+    )  # lot plus grand que la capacité
     ring.extend([10.0, 11.0], [[10.0], [11.0]])
     assert (ring.total, ring.count) == (12, 4)
     assert ring.view()[0][0] == ring.total - ring.count  # indice absolu du plus ancien
@@ -513,10 +564,15 @@ def reference_block_mean(t, y, block, first_index):
     for k in range(len(t)):
         groups.setdefault((first_index + k) // block, []).append(k)
     idx = [groups[g] for g in sorted(groups)]
-    return (np.array([np.mean(t[i]) for i in idx]), np.array([np.mean(y[i], axis=0) for i in idx]))
+    return (
+        np.array([np.mean(t[i]) for i in idx]),
+        np.array([np.mean(y[i], axis=0) for i in idx]),
+    )
 
 
-@pytest.mark.parametrize("n, first_index", [(100, 0), (97, 0), (100, 7), (5, 13), (20, 20), (1, 3)])
+@pytest.mark.parametrize(
+    "n, first_index", [(100, 0), (97, 0), (100, 7), (5, 13), (20, 20), (1, 3)]
+)
 def test_block_mean_matches_explicit_loop(rng, n, first_index):
     t = (first_index + np.arange(n)) / 1000
     y = rng.normal(size=(n, 6))

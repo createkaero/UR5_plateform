@@ -95,7 +95,9 @@ class FakeRobot:
         return [float(v) + IK_OFFSET for v in pose]
 
     def moveJ(self, q, speed, accel, asynchronous=False):
-        return self._start_move("moveJ", [v - IK_OFFSET for v in q], speed, accel, asynchronous)
+        return self._start_move(
+            "moveJ", [v - IK_OFFSET for v in q], speed, accel, asynchronous
+        )
 
     def moveL(self, pose, speed, accel, asynchronous=False):
         return self._start_move("moveL", list(pose), speed, accel, asynchronous)
@@ -107,7 +109,10 @@ class FakeRobot:
         # Mouvement envoyé mais pas encore démarré : le robot est encore au repos
         if self.moving:
             return False
-        return not self.motion_ends or self.t_ms - self.motion_ends[-1] >= self.steady_delay_ms
+        return (
+            not self.motion_ends
+            or self.t_ms - self.motion_ends[-1] >= self.steady_delay_ms
+        )
 
     # --- simulation ---
 
@@ -119,7 +124,12 @@ class FakeRobot:
         if self.refuse_moves:
             return False
         cmd = Command(
-            self.t_ms, name, [float(v) for v in target], speed, accel, asynchronous,
+            self.t_ms,
+            name,
+            [float(v) for v in target],
+            speed,
+            accel,
+            asynchronous,
             robot_was_moving=self.moving or self._pending is not None,
             robot_was_steady=self.isSteady(),
         )
@@ -236,7 +246,9 @@ class SequenceHarness:
             return
         if self.data_stops_ms is not None and r.t_ms >= self.data_stops_ms:
             return
-        self.latest_state = RobotState(r.t_ms / 1000.0, tuple(r.pose), tuple(r.joints()), tuple(r.tcp_speed()))
+        self.latest_state = RobotState(
+            r.t_ms / 1000.0, tuple(r.pose), tuple(r.joints()), tuple(r.tcp_speed())
+        )
         if hasattr(self.seq, "wrench_state"):
             self._publish_loadcell()
 
@@ -250,7 +262,9 @@ class SequenceHarness:
         raw = tuple(float(v) for v in new[-1])
         full = self._n >= LOADCELL_MEAN_WINDOW
         raw_mean = tuple(float(v) for v in self._window.mean(axis=0)) if full else None
-        self.latest_wrench = WrenchState(r.t_ms / 1000.0, self._n % 65536, self._n, raw, raw, raw_mean)
+        self.latest_wrench = WrenchState(
+            r.t_ms / 1000.0, self._n % 65536, self._n, raw, raw, raw_mean
+        )
 
     def _sleep(self, ms):
         # Une séquence ne doit jamais attendre en gardant le verrou RTDE
@@ -265,7 +279,9 @@ class SequenceHarness:
             if self.on_tick:
                 self.on_tick(self)
         if self.robot.t_ms > self.max_sim_ms:
-            raise SimulationTimeout(f"toujours en cours après {self.robot.t_ms} ms simulées")
+            raise SimulationTimeout(
+                f"toujours en cours après {self.robot.t_ms} ms simulées"
+            )
 
     def run(self):
         self._publish()  # les données RTDE circulent déjà avant le démarrage
@@ -297,7 +313,9 @@ class FakeLoadcellWorker(QObject):
 
     def publish(self, raw, wrench=None, t=0.0):
         n = self.latest.n + 1 if self.latest is not None else 1
-        self.latest = WrenchState(t, n, n, tuple(raw), tuple(wrench if wrench is not None else raw))
+        self.latest = WrenchState(
+            t, n, n, tuple(raw), tuple(wrench if wrench is not None else raw)
+        )
         self.display_queue.append((t, self.latest.wrench))
 
     def start_recording(self, recorder):

@@ -14,7 +14,9 @@ import time
 
 def make_frame(seq, values, *, corrupt_sum=False):
     body = struct.pack("<6f", *values)
-    frame = bytearray(m8128.HEADER + struct.pack(">HH", m8128.PACKAGE_LENGTH, seq % 65536) + body)
+    frame = bytearray(
+        m8128.HEADER + struct.pack(">HH", m8128.PACKAGE_LENGTH, seq % 65536) + body
+    )
     frame.append((sum(body) + (1 if corrupt_sum else 0)) & 0xFF)
     return bytes(frame)
 

@@ -45,7 +45,9 @@ class LoadcellWorker(QThread):
     connected_ok = pyqtSignal()
     connection_failed = pyqtSignal(str)
 
-    def __init__(self, host: str, port: int, robot_state=None, compensation=None, parent=None):
+    def __init__(
+        self, host: str, port: int, robot_state=None, compensation=None, parent=None
+    ):
         super().__init__(parent)
         self.host = host
         self.port = port
@@ -107,7 +109,9 @@ class LoadcellWorker(QThread):
         self.sock.settimeout(SOCKET_TIMEOUT_S)
         self.sock.connect((self.host, self.port))
         m8128.stop_stream_and_drain(self.sock)
-        self.sample_rate_written = m8128.ensure_sample_rate(self.sock, LOADCELL_SAMPLE_RATE_HZ)
+        self.sample_rate_written = m8128.ensure_sample_rate(
+            self.sock, LOADCELL_SAMPLE_RATE_HZ
+        )
         self.sock.settimeout(SOCKET_TIMEOUT_S)
         m8128.send_command(self.sock, "GSD")
 
@@ -173,6 +177,7 @@ class LoadcellWorker(QThread):
         if self.sock is not None:
             with contextlib.suppress(OSError):
                 self.sock.close()
+
 
 def low_pass_filter(data, cutoff=CUTOFF_HZ, fs=FS_LOADCELL):
     """Butterworth d'ordre 3, appliqué dans les deux sens (pas de déphasage)."""

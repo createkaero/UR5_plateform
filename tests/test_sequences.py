@@ -231,7 +231,9 @@ def test_aero_interrupt_stops_moving(qapp, sweep):
     seq = AeroMesure(1, robot, robot.lock)
     done = collect(seq.Mesure_aero_done)
     harness = SequenceHarness(seq, robot)
-    robot.on_command = lambda cmd: setattr(harness, "interrupt", len(robot.commands) == 2)
+    robot.on_command = lambda cmd: setattr(
+        harness, "interrupt", len(robot.commands) == 2
+    )
 
     harness.run()
 
@@ -421,7 +423,9 @@ def test_refused_move_fails(qapp, sweep, name):
 
     assert done == []
     assert len(harness.failures) == 1
-    assert harness.finished_at_ms < 1000  # tout de suite, pas après le délai de mouvement
+    assert (
+        harness.finished_at_ms < 1000
+    )  # tout de suite, pas après le délai de mouvement
 
 
 def test_move_that_never_ends_times_out(qapp, sweep):
@@ -473,6 +477,7 @@ def test_waits_for_moves_that_start_late(qapp, sweep, name, rng):
     if name == "calibration":  # lectures prises robot stabilisé
         assert_allclose(done[0][0].R_lc_to_tcp, R_true, atol=1e-9)
 
+
 @pytest.mark.parametrize("name", ["calibration", "inertia"])
 def test_next_move_waits_until_robot_is_steady(qapp, sweep, name):
     """Le contrôleur peut déclarer le robot au repos bien après la fin du mouvement."""
@@ -516,7 +521,9 @@ def test_calibration_waits_one_second_of_samples_at_each_pose(qapp):
     starts = [c.t_ms for c in robot.commands]
     gaps = np.diff(starts)
     assert all(gap >= 2000 + seq.SETTLE_MS + 1000 for gap in gaps)
-    assert all(gap <= 2000 + seq.SETTLE_MS + 1000 + 3 * seq.POLL_MS + 100 for gap in gaps)
+    assert all(
+        gap <= 2000 + seq.SETTLE_MS + 1000 + 3 * seq.POLL_MS + 100 for gap in gaps
+    )
 
 
 def resting_at_third_pose(robot, ms_after_stop):
@@ -535,7 +542,9 @@ def test_calibration_loadcell_lost_while_averaging_fails(qapp):
     harness = SequenceHarness(seq, robot, max_sim_ms=120_000)
 
     def on_tick(h):
-        if h.data_stops_ms is None and resting_at_third_pose(robot, seq.SETTLE_MS + 500):
+        if h.data_stops_ms is None and resting_at_third_pose(
+            robot, seq.SETTLE_MS + 500
+        ):
             h.data_stops_ms = robot.t_ms
 
     harness.on_tick = on_tick

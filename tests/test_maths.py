@@ -87,4 +87,6 @@ def test_ur5_joint_positions_base_rotation_rotates_whole_arm(rng):
     q_rot[0] += 0.7
 
     Rz = R.from_euler("z", 0.7).as_matrix()
-    assert_allclose(ur5_joint_positions(q_rot), ur5_joint_positions(q) @ Rz.T, atol=1e-12)
+    assert_allclose(
+        ur5_joint_positions(q_rot), ur5_joint_positions(q) @ Rz.T, atol=1e-12
+    )

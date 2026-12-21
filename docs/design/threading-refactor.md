@@ -258,7 +258,7 @@ flowchart LR
 
   ```python
   token = self.start_move(self.rtde_c.moveL, pose, speed, accel)  # async
-  if not self.wait_until_stopped(token):   # False: interruption requested
+  if not self.wait_until_stopped(token):  # False: interruption requested
       return
   # raises RobotDataLost (no fresh state for STALE_AFTER_S = 0.5 s) or
   # MoveTimeout (MOVE_TIMEOUT_S = 120 s); run() turns both into `failed`

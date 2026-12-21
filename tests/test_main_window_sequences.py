@@ -76,7 +76,8 @@ def test_loadcell_source_reads_the_current_worker(win):
 def test_sequences_built_by_window_use_its_sources(win, monkeypatch):
     monkeypatch.setattr(win, "_start_sequence", lambda seq, **k: True)
     monkeypatch.setattr(
-        "ur5_plateform.ui.main_window.QInputDialog.getDouble", lambda *a, **k: (1.0, True)
+        "ur5_plateform.ui.main_window.QInputDialog.getDouble",
+        lambda *a, **k: (1.0, True),
     )
 
     win._on_calibration_requested()
