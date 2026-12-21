@@ -7,7 +7,6 @@ from ur5_plateform.m8128 import M8128Error
 from ur5_plateform.m8128 import M8128FrameParser
 from ur5_plateform.m8128 import SequenceTracker
 import pytest
-import socket
 
 # Trames d'exemple du manuel M8128 V2.1 (réponses à AT+GOD)
 MANUAL_P13 = bytes.fromhex(
@@ -225,7 +224,7 @@ class ScriptedSocket:
 
     def recv(self, n):
         if not self.incoming:
-            raise socket.timeout()
+            raise TimeoutError()
         data = bytes(self.incoming[:n])
         del self.incoming[:n]
         return data

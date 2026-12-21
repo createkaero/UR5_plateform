@@ -12,10 +12,9 @@ Figures produites :
   - inertie_brut_vs_filtre    : couples loadcell bruts vs filtrés
 """
 
-from pathlib import Path
-
-import numpy as np
 from matplotlib.figure import Figure
+from pathlib import Path
+import numpy as np
 
 AXES_COULEURS = ["C0", "C1", "C2"]  # x, y, z : même couleur d'une figure à l'autre
 
@@ -67,7 +66,7 @@ def tracer_graphiques_inertie(
         axes[i].text(
             0.02, 0.95, f"R² = {r2[i]:.3f}   RMSE = {rmse[i]:.4f} N·m",
             transform=axes[i].transAxes, va="top", fontsize=9,
-            bbox=dict(boxstyle="round", fc="white", ec="0.7", alpha=0.9),
+            bbox={"boxstyle": "round", "fc": "white", "ec": "0.7", "alpha": 0.9},
         )  # fmt: skip
         axes[i].set_ylabel(f"{nom} (N·m)")
         axes[i].legend(loc="upper right", fontsize=8)

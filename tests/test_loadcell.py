@@ -7,8 +7,8 @@ from ur5_plateform import m8128
 from ur5_plateform.config import CUTOFF_HZ
 from ur5_plateform.config import FS_LOADCELL
 from ur5_plateform.loadcell import LoadcellWorker
-from ur5_plateform.loadcell_processing import CsvRecorder
 from ur5_plateform.loadcell import low_pass_filter
+from ur5_plateform.loadcell_processing import CsvRecorder
 import csv
 import io
 import numpy as np
@@ -81,7 +81,7 @@ def test_processes_and_records_every_validated_sample_in_order(qapp, box):
 
 
 def test_publishes_latest_without_per_sample_signal(qapp, box):
-    worker, got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 50)
+    worker, _got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 50)
     worker.stop_polling()
 
     assert not hasattr(worker, "reading_updated")
@@ -90,7 +90,7 @@ def test_publishes_latest_without_per_sample_signal(qapp, box):
 
 
 def test_session_setup_and_stop_on_disconnect(qapp, box):
-    worker, got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 20)
+    worker, _got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 20)
     worker.stop_polling()
 
     assert box.commands[:3] == ["AT+GSD=STOP", "AT+SMPF=?", "AT+GSD"]
@@ -102,7 +102,7 @@ def test_session_setup_and_stop_on_disconnect(qapp, box):
 def test_wrong_rate_is_corrected_once(qapp, box):
     box.rate_hz = 100
 
-    worker, got = run_worker(qapp, box, until=lambda w, g: samples(w))
+    worker, _got = run_worker(qapp, box, until=lambda w, g: samples(w))
     worker.stop_polling()
 
     assert box.commands[:5] == ["AT+GSD=STOP", "AT+SMPF=?", "AT+SMPF=1000", "AT+SMPF=?", "AT+GSD"]
@@ -205,14 +205,13 @@ def test_low_pass_filter_attenuates_high_frequency():
 
 def test_recording_from_the_box_runs_through_offline_analysis(qapp, box, tmp_path):
     """Sans matériel : enregistrer, puis lancer analyses.py sur le fichier."""
-    import pandas as pd
     from ur5_plateform import analyses
+    import pandas as pd
 
     path = tmp_path / "rec.csv"
-    worker, got = run_worker(
-        qapp, box, until=lambda w, g: samples(w) >= 1500, record=open(path, "w", newline="")
-    )
-    worker.stop_polling()
+    with open(path, "w", newline="") as f:  # le worker le ferme aussi en s'arrêtant
+        worker, _got = run_worker(qapp, box, until=lambda w, g: samples(w) >= 1500, record=f)
+        worker.stop_polling()
 
     df = pd.read_csv(path)
     assert (df["timestamp"].diff().dropna() >= 1_000_000).all()  # 1 ms, trous possibles

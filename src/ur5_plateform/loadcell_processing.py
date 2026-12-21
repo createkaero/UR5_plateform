@@ -7,12 +7,13 @@ s'exécutent sur le thread loadcell, l'affichage sur le thread GUI.
 from .compensation import compensate_wrench
 from .compensation import rotation_tcp_to_base
 from dataclasses import dataclass
-import csv
 from scipy.signal import lfilter
+import csv
 import math
 import numpy as np
 
 WRENCH_CHANNELS = ("Fx", "Fy", "Fz", "Mx", "My", "Mz")
+N_WRENCH_CHANNELS = len(WRENCH_CHANNELS)
 
 CSV_HEADER = [
     "timestamp",
@@ -81,7 +82,7 @@ class RunningMean:
 
     WINDOW = 1000  # 1 s à 1 kHz
 
-    def __init__(self, window=WINDOW, n_channels=len(WRENCH_CHANNELS)):
+    def __init__(self, window=WINDOW, n_channels=N_WRENCH_CHANNELS):
         self.window = window
         self._buf = np.zeros((window, n_channels))
         self._sum = np.zeros(n_channels)
@@ -193,7 +194,7 @@ class BatchLowPass:
 class SampleRing:
     """Les `capacity` derniers échantillons (t, valeurs), pour le graphe défilant."""
 
-    def __init__(self, capacity, n_channels=len(WRENCH_CHANNELS)):
+    def __init__(self, capacity, n_channels=N_WRENCH_CHANNELS):
         self.capacity = capacity
         self._t = np.zeros(capacity)
         self._y = np.zeros((capacity, n_channels))

@@ -32,3 +32,14 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+extend-exclude = ["Old version"]  # anciennes versions archivées, non maintenues
+
+[tool.ruff.lint.isort]
+# Style du projet : un nom par ligne, lignes « from » d'abord, un seul bloc
+force-single-line = true
+from-first = true
+no-sections = true
+case-sensitive = true
+order-by-type = false

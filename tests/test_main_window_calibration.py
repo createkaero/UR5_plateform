@@ -4,11 +4,11 @@ Vrai MainWindow dans un Qt sans fenêtre ; les boîtes de dialogue modales
 sont remplacées par un enregistreur et le robot par un faux rtde_c.
 """
 
+from PyQt6.QtCore import QObject
+from PyQt6.QtCore import pyqtSignal
 from fakes import FakeLoadcellWorker
 from fakes import FakeReceiveWorker
 from numpy.testing import assert_allclose
-from PyQt6.QtCore import QObject
-from PyQt6.QtCore import pyqtSignal
 from scipy.spatial.transform import Rotation as R
 from types import SimpleNamespace
 from ur5_plateform.compensation import CalibrationResult

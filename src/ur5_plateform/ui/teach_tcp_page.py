@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import QWidget
 import ast
 import csv
 
-
 # --- PAGE TEACH TCP ---
 
 
@@ -82,7 +81,7 @@ class TeachTCPPage(QWidget):
             self.spin_boxes[axis].value() for axis in ["X", "Y", "Z", "RX", "RY", "RZ"]
         ]
         self.tcp_added.emit(name, pose)
-        self.tcp_list_widget.addItem(f"{name} : {['%.4f' % v for v in pose]}")
+        self.tcp_list_widget.addItem(f"{name} : {[f'{v:.4f}' for v in pose]}")
         self.name_input.clear()
 
     def _on_enregistrer_clicked(self):
@@ -103,7 +102,7 @@ class TeachTCPPage(QWidget):
             QMessageBox.information(
                 self, "Enregistrement réussi", f"Liste des TCP enregistrée dans {path}"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.critical(
                 self,
                 "Erreur d'enregistrement",
@@ -132,12 +131,12 @@ class TeachTCPPage(QWidget):
                 name = row[0]
                 pose = [float(v) for v in row[1:]]
                 self.tcp_added.emit(name, pose)
-                self.tcp_list_widget.addItem(f"{name} : {['%.4f' % v for v in pose]}")
+                self.tcp_list_widget.addItem(f"{name} : {[f'{v:.4f}' for v in pose]}")
 
             QMessageBox.information(
                 self, "Chargement réussi", f"Liste des TCP chargée depuis {path}"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.critical(
                 self, "Erreur de chargement", f"Impossible de charger le fichier : {e}"
             )

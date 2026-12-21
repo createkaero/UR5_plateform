@@ -1,5 +1,19 @@
 """Page Jog."""
 
+from ..config import ACCELERATION
+from ..config import ANGLE_STEP_RAD
+from ..config import DEFAULT_JOINT_SPEED_DEG_S
+from ..config import DEFAULT_LINEAR_SPEED_MM_S
+from ..config import HOME_JOINTS
+from ..config import JOINT_LIMITS_RAD
+from ..config import MAX_JOINT_SPEED_DEG_S
+from ..config import MAX_SPEED_M_S
+from ..config import STEP_M
+from ..maths import elementary_rotation
+from ..maths import matrix_to_rotvec
+from ..maths import rotation_matrix_to_euler_xyz
+from ..maths import rotvec_to_matrix
+from ..maths import ur5_joint_positions
 from PyQt6.QtCore import QTimer
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import pyqtSignal
@@ -18,22 +32,6 @@ from PyQt6.QtWidgets import QSlider
 from PyQt6.QtWidgets import QTabWidget
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
-from ..config import ACCELERATION
-from ..config import ANGLE_STEP_RAD
-from ..config import CHANNELS
-from ..config import DEFAULT_JOINT_SPEED_DEG_S
-from ..config import DEFAULT_LINEAR_SPEED_MM_S
-from ..config import HOME_JOINTS
-from ..config import JOINT_LIMITS_RAD
-from ..config import MAX_JOINT_SPEED_DEG_S
-from ..config import MAX_SPEED_M_S
-from ..config import STEP_M
-from ..maths import elementary_rotation
-from ..maths import matrix_to_rotvec
-from ..maths import rotation_matrix_to_euler_xyz
-from ..maths import rotvec_to_matrix
-from ..maths import ur5_joint_positions
-from scipy.spatial.transform import Rotation as R
 import numpy as np
 import pyqtgraph.opengl as gl
 
@@ -46,7 +44,7 @@ class JogPage(QWidget):
     tcp_selected = pyqtSignal(list)
     capture_requested = pyqtSignal()
     request_ik = pyqtSignal(list)
-    CHANNELS = ["X", "Y", "Z", "Rx", "Ry", "Rz"]
+    CHANNELS = ("X", "Y", "Z", "Rx", "Ry", "Rz")
 
     def __init__(self, parent=None):
         super().__init__(parent)

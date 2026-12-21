@@ -2,7 +2,6 @@
 
 import numpy as np
 
-
 # --- CONSTANTES ---
 
 STEP_M = 0.01

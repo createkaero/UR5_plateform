@@ -9,7 +9,6 @@ from conftest import random_rotation
 from conftest import synth_readings
 from fakes import FakeRobot
 from fakes import SequenceHarness
-from fakes import SimulationTimeout
 from numpy.testing import assert_allclose
 from ur5_plateform import config
 from ur5_plateform.sequences import AeroMesure
@@ -20,18 +19,18 @@ import math
 import numpy as np
 import pytest
 
-EMPTY = dict(
-    b_f=np.array([1.5, -0.7, 3.2]),
-    w=np.array([0.0, 0.0, -9.81 * 0.40]),
-    b_t=np.array([0.05, -0.12, 0.02]),
-    r=np.array([0.0, 0.001, 0.015]),
-)
-PAYLOAD = dict(
-    b_f=np.zeros(3),
-    w=np.array([0.0, 0.0, -9.81 * 1.25]),
-    b_t=np.zeros(3),
-    r=np.array([0.006, -0.010, 0.060]),
-)
+EMPTY = {
+    "b_f": np.array([1.5, -0.7, 3.2]),
+    "w": np.array([0.0, 0.0, -9.81 * 0.40]),
+    "b_t": np.array([0.05, -0.12, 0.02]),
+    "r": np.array([0.0, 0.001, 0.015]),
+}
+PAYLOAD = {
+    "b_f": np.zeros(3),
+    "w": np.array([0.0, 0.0, -9.81 * 1.25]),
+    "b_t": np.zeros(3),
+    "r": np.array([0.006, -0.010, 0.060]),
+}
 CALIB_SPEED = math.radians(config.DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S)
 
 
@@ -79,7 +78,7 @@ def calib(qapp, request):
 
 
 def test_calibration_empty_pass_moves_and_identifies(calib, rng):
-    robot, seq, harness, results = calib
+    robot, _seq, harness, results = calib
     R_true = random_rotation(rng, max_angle=0.3)
     robot.wrench_model = model(R_true, EMPTY)
 
@@ -136,7 +135,7 @@ def test_calibration_second_pass_without_empty_pass_fails(qapp):
 
 
 def test_calibration_interrupt_stops_moving(calib):
-    robot, seq, harness, results = calib
+    robot, _seq, harness, results = calib
 
     def interrupt_after_second_move(cmd):
         if len(robot.commands) == 2:
@@ -160,7 +159,7 @@ def inertia(qapp):
 
 
 def test_inertia_moves_through_points_at_requested_speed(inertia):
-    robot, seq, harness, done = inertia
+    robot, _seq, harness, done = inertia
 
     harness.run()
 
@@ -171,7 +170,7 @@ def test_inertia_moves_through_points_at_requested_speed(inertia):
 
 def test_inertia_tolerates_speed_noise_at_rest(inertia):
     """Seuil de 0.01 rad/s : un bruit de capteur au repos ne bloque pas la séquence."""
-    robot, seq, harness, done = inertia
+    robot, _seq, harness, done = inertia
     robot.rest_speed_noise = 1e-4
 
     harness.run()
@@ -180,7 +179,7 @@ def test_inertia_tolerates_speed_noise_at_rest(inertia):
 
 
 def test_inertia_interrupt_stops_moving(inertia):
-    robot, seq, harness, done = inertia
+    robot, _seq, harness, done = inertia
 
     def interrupt_after_third_move(cmd):
         if len(robot.commands) == 3:

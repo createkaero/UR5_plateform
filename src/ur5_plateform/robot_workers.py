@@ -1,12 +1,11 @@
 """Threads de communication RTDE avec le UR5."""
 
+from .robot_state import RobotState
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
-from .robot_state import RobotState
 import rtde_control
 import rtde_receive
 import time
-
 
 # --- THREAD DE CONNEXION RTDE CONTROL ---
 
@@ -31,7 +30,7 @@ class ConnectWorker(QThread):
             )
             self.rtde_c.setWatchdog(min_frequency=1.0)
             self.rtde_c.setTcp([0, 0, 0, 0, 0, 0])
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - erreur ur_rtde de type quelconque : signalée, le thread s'arrête
             self.connection_failed.emit(str(e))
             return
 
@@ -41,7 +40,7 @@ class ConnectWorker(QThread):
             try:
                 with self.lock:
                     self.rtde_c.kickWatchdog()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - erreur ur_rtde de type quelconque : signalée, le thread s'arrête
                 self.connection_lost.emit(str(e))
                 break
             self.msleep(100)
@@ -89,7 +88,7 @@ class RTDEReceiveWorker(QThread):
             )
             self.running = True
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - erreur ur_rtde de type quelconque : signalée, le thread s'arrête
             self.connection_failed.emit(str(e))
             return
 
@@ -108,7 +107,7 @@ class RTDEReceiveWorker(QThread):
                 speed = self.rtde_r.getActualTCPSpeed()
                 self.latest = RobotState.now(pose, joints, speed)
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - erreur ur_rtde de type quelconque : signalée, le thread s'arrête
                 print("CONNEXION PERDUE .....................")
                 print(e)
                 self.connection_lost.emit(str(e))
@@ -142,7 +141,7 @@ class ActionWorker(QThread):
                     if progress < 0:  # plus d'opération en cours
                         break
                     self.msleep(20)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - erreur ur_rtde de type quelconque : signalée, le thread s'arrête
             self.failed.emit(str(e))
             return
         self.finished_ok.emit()

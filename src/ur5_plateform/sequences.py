@@ -12,10 +12,8 @@ données robot ou un mouvement trop long arrêtent la séquence avec une erreur
 (signal failed) au lieu de la bloquer.
 """
 
-from PyQt6.QtCore import QThread
-from PyQt6.QtCore import pyqtSignal
+from . import config
 from .calibration import estimer_biais_et_gravite
-from .loadcell_processing import RunningMean
 from .compensation import CalibrationResult
 from .compensation import GravityModel
 from .config import ACCELERATION
@@ -23,8 +21,10 @@ from .config import Calibration_point
 from .config import DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S
 from .config import Inertia_point
 from .config import POSITION_MESURE
+from .loadcell_processing import RunningMean
+from PyQt6.QtCore import QThread
+from PyQt6.QtCore import pyqtSignal
 from scipy.spatial.transform import Rotation as R
-from . import config
 import math
 import numpy as np
 import time
@@ -77,7 +77,7 @@ class RobotSequence(QThread):
             self.run_sequence()
         except SequenceError as e:
             self.failed.emit(str(e))
-        except Exception as e:  # erreur RTDE ou de calcul : ne pas tuer le thread en silence
+        except Exception as e:  # noqa: BLE001 - erreur RTDE ou de calcul : ne pas tuer le thread en silence
             traceback.print_exc()
             self.failed.emit(f"{type(e).__name__}: {e}")
 

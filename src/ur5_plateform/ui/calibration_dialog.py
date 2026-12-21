@@ -1,27 +1,25 @@
 # calibration_dialog.py
-import numpy as np
-from PyQt6.QtWidgets import (
-    QDialog,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGridLayout,
-    QGroupBox,
-    QLabel,
-    QDoubleSpinBox,
-    QRadioButton,
-    QButtonGroup,
-    QDialogButtonBox,
-    QPushButton,
-)
-from PyQt6.QtCore import pyqtSignal
 from ..compensation import CalibrationSettings
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QButtonGroup
+from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QDialogButtonBox
+from PyQt6.QtWidgets import QDoubleSpinBox
+from PyQt6.QtWidgets import QGridLayout
+from PyQt6.QtWidgets import QGroupBox
+from PyQt6.QtWidgets import QHBoxLayout
+from PyQt6.QtWidgets import QLabel
+from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QRadioButton
+from PyQt6.QtWidgets import QVBoxLayout
+import numpy as np
 
 
 class CalibrationParametersDialog(QDialog):
     settings_applied = pyqtSignal(object)  # émet un CalibrationSettings
 
-    LABELS = ["Fx", "Fy", "Fz", "Mx", "My", "Mz"]
-    UNITS = ["N", "N", "N", "N·m", "N·m", "N·m"]
+    LABELS = ("Fx", "Fy", "Fz", "Mx", "My", "Mz")
+    UNITS = ("N", "N", "N", "N·m", "N·m", "N·m")
 
     def __init__(self, settings, cog=None, R_base_from_lc=None, parent=None):
         super().__init__(parent)

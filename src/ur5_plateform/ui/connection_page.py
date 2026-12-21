@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import QPushButton
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
 
-
 # --- PAGE CONNEXION ---
 
 

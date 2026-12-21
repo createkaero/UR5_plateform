@@ -1,5 +1,27 @@
 """Fenêtre principale : relie les pages et les threads."""
 
+from .. import config
+from ..compensation import CompensationConfig
+from ..config import DECCELERATION
+from ..config import JOINT_LIMITS_RAD
+from ..loadcell import LoadcellWorker
+from ..loadcell_processing import CsvRecorder
+from ..loadcell_processing import drain
+from ..robot_state import IDLE_STATE
+from ..robot_workers import ActionWorker
+from ..robot_workers import ConnectWorker
+from ..robot_workers import RTDEReceiveWorker
+from ..sequences import AeroMesure
+from ..sequences import InertiaMesure
+from ..sequences import LoadcellTare
+from .analyse_page import PageAnalyse
+from .calibration_dialog import CalibrationParametersDialog
+from .connection_page import ConnectionPage
+from .header import HeaderBar
+from .jog_page import JogPage
+from .loadcell_page import LoadcellPage
+from .teach_tcp_page import TeachTCPPage
+from .trajectory_page import SuiviTrajectoire
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QHBoxLayout
 from PyQt6.QtWidgets import QInputDialog
@@ -10,33 +32,12 @@ from PyQt6.QtWidgets import QStackedWidget
 from PyQt6.QtWidgets import QStatusBar
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
-from .calibration_dialog import CalibrationParametersDialog
-from ..compensation import CompensationConfig
-from ..config import DECCELERATION
-from ..config import JOINT_LIMITS_RAD
-from ..loadcell import LoadcellWorker
-from ..loadcell_processing import CsvRecorder
-from ..loadcell_processing import drain
-from ..robot_workers import ActionWorker
-from ..robot_workers import ConnectWorker
-from ..robot_state import IDLE_STATE
-from ..robot_workers import RTDEReceiveWorker
-from scipy.spatial.transform import Rotation as R
-from ..sequences import AeroMesure
-from ..sequences import InertiaMesure
-from ..sequences import LoadcellTare
-from .analyse_page import PageAnalyse
-from .connection_page import ConnectionPage
-from .header import HeaderBar
-from .jog_page import JogPage
-from .loadcell_page import LoadcellPage
-from .teach_tcp_page import TeachTCPPage
-from .trajectory_page import SuiviTrajectoire
-from .. import config
 from contextlib import contextmanager
+from scipy.spatial.transform import Rotation as R
 import dataclasses
 import numpy as np
 import threading
+
 
 class RobotBusy(Exception):
     """rtde_lock pris trop longtemps par un autre thread (commande en cours)."""
@@ -323,7 +324,6 @@ class MainWindow(QMainWindow):
         centre_masse_objet = R_lc_to_tcp @ r_2
         self.r_cg_tcp = R_lc_to_tcp @ r_2
         centre_masse_objet[2] += 0.037  # 37 mm en mètres
-        centre_masse_objet = centre_masse_objet
         centre_masse_objet = np.concatenate([centre_masse_objet, [0, 0, 0]])
         centre_masse_objet_mm = centre_masse_objet * 1000
         QMessageBox.warning(
@@ -560,7 +560,7 @@ class MainWindow(QMainWindow):
         if enabled:
             try:
                 recorder = CsvRecorder.open(path)
-            except Exception as e:
+            except OSError as e:
                 QMessageBox.warning(
                     self, "Enregistrement CSV", f"Impossible d'ouvrir le fichier : {e}"
                 )
@@ -630,16 +630,18 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _read_connection_health(rtde_c):
+        # Dans le doute, la connexion est supposée bonne (comportement
+        # d'origine) : seule une réponse explicite la déclare perdue.
         try:
             connected = rtde_c.isConnected()
-        except Exception:
+        except Exception:  # noqa: BLE001 - voir ci-dessus
             connected = True
         try:
             program_running = bool(rtde_c.getRobotStatus() & 0b0010)
-        except Exception:
+        except Exception:  # noqa: BLE001 - voir ci-dessus
             try:
                 program_running = rtde_c.isProgramRunning()
-            except Exception:
+            except Exception:  # noqa: BLE001 - voir ci-dessus
                 program_running = True
         return connected, program_running
 
@@ -663,7 +665,7 @@ class MainWindow(QMainWindow):
                 if self.rtde_c:
                     rtde_c = self.rtde_c
                     self.action_worker = ActionWorker(
-                        lambda: rtde_c.speedStop(), rtde_c, self.rtde_lock
+                        rtde_c.speedStop, rtde_c, self.rtde_lock
                     )
                     self.action_worker.start()
 
@@ -697,7 +699,7 @@ class MainWindow(QMainWindow):
             try:
                 with self._rtde_locked(timeout_s=2.0) as rtde_c:
                     rtde_c.disconnect()
-            except Exception as e:  # RobotBusy compris : on abandonne l'interface
+            except Exception as e:  # noqa: BLE001 - RobotBusy compris : on abandonne l'interface
                 print(f"Déconnexion impossible : {e}")
             self.rtde_c = None  # _on_action_requested ignore alors toute commande
 
@@ -805,7 +807,7 @@ class MainWindow(QMainWindow):
         try:
             with self._rtde_locked() as rtde_c:
                 safe = rtde_c.isPoseWithinSafetyLimits(pose)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - toute erreur refuse le mouvement
             print(f"Vérification de pose impossible : {e}")
             safe = False  # dans le doute, on ne bouge pas
         if not safe:
@@ -817,7 +819,7 @@ class MainWindow(QMainWindow):
         try:
             with self._rtde_locked() as rtde_c:
                 safe = rtde_c.isJointsWithinSafetyLimits(joints)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - toute erreur refuse le mouvement
             print(f"Vérification des joints impossible : {e}")
             safe = False
         if not safe:
@@ -851,7 +853,7 @@ class MainWindow(QMainWindow):
                     rtde_c.endTeachMode()
             self.statusBar().showMessage("Mode freehand activé" if enabled else "Connecté")
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.critical(self, "Mode freehand", str(e))
 
     # --- TCP ---
@@ -864,7 +866,7 @@ class MainWindow(QMainWindow):
             with self._rtde_locked() as rtde_c:
                 rtde_c.setTcp(pose)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.warning(self, "TCP", f"Impossible d'appliquer ce TCP : {e}")
 
     def _on_tcp_added(self, name, pose):
@@ -900,12 +902,12 @@ class MainWindow(QMainWindow):
                 if self.jog_page.freehand_active:
                     with self._rtde_locked(timeout_s=2.0) as rtde_c:
                         rtde_c.endTeachMode()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - fermeture : au mieux, sans bloquer
                 print(f"Fin du freehand impossible : {e}")
             try:
                 with self._rtde_locked(timeout_s=2.0) as rtde_c:
                     rtde_c.disconnect()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - fermeture : au mieux, sans bloquer
                 print(f"Déconnexion impossible : {e}")
 
         # Ferme aussi le fichier CSV en cours, sur le thread loadcell

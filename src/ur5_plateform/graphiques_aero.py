@@ -17,10 +17,9 @@ tangage_deg, roulis_deg, lacet_deg, CL, CD, CYw, Cl, Cm, Cn (+ _std pour les
 coefficients du repère avion).
 """
 
-from pathlib import Path
-
-import numpy as np
 from matplotlib.figure import Figure
+from pathlib import Path
+import numpy as np
 
 COEFFS = ["CX", "CY", "CZ", "Cl", "Cm", "Cn"]
 
@@ -170,7 +169,7 @@ def _courbe(
                 ax.text(
                     0.03, 0.97, "\n".join(lignes), transform=ax.transAxes,
                     va="top", fontsize=9,
-                    bbox=dict(boxstyle="round", fc="white", ec="0.7", alpha=0.9),
+                    bbox={"boxstyle": "round", "fc": "white", "ec": "0.7", "alpha": 0.9},
                 )  # fmt: skip
 
             # Pente théorique (ligne portante) passant par le même angle de portance nulle
@@ -224,7 +223,7 @@ def _courbe_parabole(ax, d, x_col, nom):
             lignes.append(f"Min. drag at α = {a_min:.1f}°")
         ax.text(0.03, 0.97, "\n".join(lignes), transform=ax.transAxes,
                 va="top", fontsize=9,
-                bbox=dict(boxstyle="round", fc="white", ec="0.7", alpha=0.9))  # fmt: skip
+                bbox={"boxstyle": "round", "fc": "white", "ec": "0.7", "alpha": 0.9})  # fmt: skip
 
     ax.set_xlabel(LABELS_X.get(x_col, x_col))
     ax.set_ylabel(LABELS_COEFF.get(nom, nom))

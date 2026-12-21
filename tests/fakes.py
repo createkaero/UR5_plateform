@@ -275,7 +275,7 @@ class SequenceHarness:
 
 # --- Workers Qt (sans thread) pour brancher MainWindow ---
 
-from PyQt6.QtCore import QObject  # noqa: E402
+from PyQt6.QtCore import QObject
 
 
 class FakeReceiveWorker(QObject):

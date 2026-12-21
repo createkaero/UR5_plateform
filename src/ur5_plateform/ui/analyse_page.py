@@ -1,5 +1,9 @@
 """Page Processing."""
 
+from .. import config
+from ..analyses import analyse_aero
+from ..analyses import analyse_inertie
+from ..analyses import analyse_loadcell
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QFileDialog
@@ -13,11 +17,7 @@ from PyQt6.QtWidgets import QPushButton
 from PyQt6.QtWidgets import QTextEdit
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
-from ..analyses import analyse_aero
-from ..analyses import analyse_inertie
-from ..analyses import analyse_loadcell
 from pathlib import Path
-from .. import config
 import traceback
 
 
@@ -48,7 +48,7 @@ class AnalyseThread(QThread):
             self.termine.emit(
                 f"{self.nom} terminée. Graphiques enregistrés dans : {dossier}"
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - toute erreur d'analyse est affichée avec sa trace
             self.erreur.emit(traceback.format_exc())
 
 

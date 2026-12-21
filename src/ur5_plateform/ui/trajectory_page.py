@@ -1,5 +1,6 @@
 """Page Trajectory."""
 
+from ..config import ACCELERATION
 from PyQt6.QtCore import Qt
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QColor
@@ -14,7 +15,6 @@ from PyQt6.QtWidgets import QTableWidget
 from PyQt6.QtWidgets import QTableWidgetItem
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
-from ..config import ACCELERATION
 import csv
 import numpy as np
 
@@ -119,11 +119,11 @@ class SuiviTrajectoire(QWidget):
                 "Enregistrement réussi",
                 f"Les points ont été enregistrés dans le fichier : {chemin_fichier}",
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.critical(
                 self,
                 "Erreur d'enregistrement",
-                f"Impossible d'enregistrer le fichier CSV :\n{str(e)}",
+                f"Impossible d'enregistrer le fichier CSV :\n{e!s}",
             )
 
     def _on_apply_rate(self):
@@ -200,11 +200,11 @@ class SuiviTrajectoire(QWidget):
                     item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                     self.tableau_points.setItem(ligne_idx, col_idx, item)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.critical(
                 self,
                 "Erreur de lecture",
-                f"Impossible de lire le fichier CSV :\n{str(e)}",
+                f"Impossible de lire le fichier CSV :\n{e!s}",
             )
             self.bouton_demarrer.setEnabled(False)
 

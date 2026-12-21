@@ -11,9 +11,9 @@ R_lc_to_tcp : matrice LC -> TCP (identifiée par la calibration)
 R_bt        : matrice TCP -> base (à partir du rotvec de la pose)
 """
 
+from .config import DEFAULT_R_LC_TO_TCP
 from dataclasses import dataclass
 from dataclasses import field
-from .config import DEFAULT_R_LC_TO_TCP
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 

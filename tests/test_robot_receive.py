@@ -9,7 +9,6 @@ continu.
 
 from ur5_plateform import robot_workers
 import math
-import pytest
 import time
 
 ROBOT_RATE_HZ = 500

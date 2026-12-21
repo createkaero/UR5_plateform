@@ -7,16 +7,16 @@ avec AnalyseThread. Les graphiques sont créés avec matplotlib.figure.Figure
 principal de Qt, et aucune fenêtre matplotlib ne s'ouvre.
 """
 
+from .graphiques_aero import tracer_graphiques_aero
+from .graphiques_inertie import tracer_graphiques_inertie
+from matplotlib.figure import Figure
 from pathlib import Path
-
+from scipy.signal import butter
+from scipy.signal import savgol_filter
+from scipy.signal import sosfiltfilt
+from scipy.spatial.transform import Rotation
 import numpy as np
 import pandas as pd
-from matplotlib.figure import Figure
-from scipy.signal import butter, sosfiltfilt, savgol_filter
-from scipy.spatial.transform import Rotation
-
-from .graphiques_inertie import tracer_graphiques_inertie
-from .graphiques_aero import tracer_graphiques_aero
 
 # ============================================================
 # OUTILS COMMUNS
@@ -264,7 +264,7 @@ def analyse_inertie(
         cond=cond,
     )
 
-    return dict(I_mat=I_mat, moments_principaux=moments, r2=r2, rmse=rmse)
+    return {"I_mat": I_mat, "moments_principaux": moments, "r2": r2, "rmse": rmse}
 
 
 # ============================================================
@@ -400,7 +400,7 @@ def analyse_aero(
         sel = sel[t[sel] >= t[dd] + T_STABILISATION]
         if len(sel) < 10:
             continue
-        P.append(dict(sel=sel, R=Rotation.from_matrix(R_bt[sel]).mean().as_matrix()))
+        P.append({"sel": sel, "R": Rotation.from_matrix(R_bt[sel]).mean().as_matrix()})
 
     if not P:
         raise ValueError(
@@ -434,28 +434,28 @@ def analyse_aero(
         ca, sa, cb, sb = np.cos(alpha), np.sin(alpha), np.cos(beta), np.sin(beta)
 
         rv = Rotation.from_matrix(R_i).as_rotvec()
-        ligne = dict(
-            t_debut=t[sel[0]],
-            n=len(sel),
-            tangage_deg=np.degrees(tangage),
-            roulis_deg=np.degrees(roulis),
-            lacet_deg=np.degrees(lacet),
-            alpha_deg=np.degrees(alpha),
-            beta_deg=np.degrees(beta),
-            V=V,
-            CL=CX * sa - CZ * ca,
-            CD=-(CX * ca * cb + CY * sb + CZ * sa * cb),
-            CYw=-CX * ca * sb + CY * cb - CZ * sa * sb,
-            rvx=rv[0],
-            rvy=rv[1],
-            rvz=rv[2],
-            Fx_tcp=F_tcp_m[0],
-            Fy_tcp=F_tcp_m[1],
-            Fz_tcp=F_tcp_m[2],
-            Tx_tcp=T_tcp_m[0],
-            Ty_tcp=T_tcp_m[1],
-            Tz_tcp=T_tcp_m[2],
-        )
+        ligne = {
+            "t_debut": t[sel[0]],
+            "n": len(sel),
+            "tangage_deg": np.degrees(tangage),
+            "roulis_deg": np.degrees(roulis),
+            "lacet_deg": np.degrees(lacet),
+            "alpha_deg": np.degrees(alpha),
+            "beta_deg": np.degrees(beta),
+            "V": V,
+            "CL": CX * sa - CZ * ca,
+            "CD": -(CX * ca * cb + CY * sb + CZ * sa * cb),
+            "CYw": -CX * ca * sb + CY * cb - CZ * sa * sb,
+            "rvx": rv[0],
+            "rvy": rv[1],
+            "rvz": rv[2],
+            "Fx_tcp": F_tcp_m[0],
+            "Fy_tcp": F_tcp_m[1],
+            "Fz_tcp": F_tcp_m[2],
+            "Tx_tcp": T_tcp_m[0],
+            "Ty_tcp": T_tcp_m[1],
+            "Tz_tcp": T_tcp_m[2],
+        }
         for nom, val, sd in zip(COEFFS, c, c_std):
             ligne[nom] = val
             ligne[nom + "_std"] = sd
@@ -558,7 +558,7 @@ def analyse_aero(
     fig.tight_layout()
     _enregistrer(fig, sortie, prefixe, "aero_loadcell_brut_vs_filtre")
 
-    return dict(paliers=paliers, matrice=M, incertitude=E, r2=r2)
+    return {"paliers": paliers, "matrice": M, "incertitude": E, "r2": r2}
 
 
 # ============================================================
@@ -628,4 +628,4 @@ def analyse_loadcell(
     fig.tight_layout()
     _enregistrer(fig, sortie, prefixe, "loadcell_forces_moments")
 
-    return dict(t=t, brut=brut, filtre=filtre)
+    return {"t": t, "brut": brut, "filtre": filtre}

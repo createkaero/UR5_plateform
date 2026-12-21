@@ -1,7 +1,5 @@
 """Communication avec la loadcell M8128 et filtrage."""
 
-from PyQt6.QtCore import QThread
-from PyQt6.QtCore import pyqtSignal
 from . import m8128
 from .compensation import CompensationConfig
 from .config import CUTOFF_HZ
@@ -12,12 +10,15 @@ from .loadcell_processing import RunningMean
 from .loadcell_processing import WrenchState
 from .loadcell_processing import process
 from .robot_state import IDLE_STATE
+from PyQt6.QtCore import QThread
+from PyQt6.QtCore import pyqtSignal
+from collections import deque
 from scipy.signal import butter
 from scipy.signal import sosfiltfilt
 from socket import AF_INET
 from socket import SOCK_STREAM
-from collections import deque
 from socket import socket
+import contextlib
 import threading
 import time
 
@@ -124,7 +125,7 @@ class LoadcellWorker(QThread):
     def _run_session(self):
         try:
             self._open_session()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - toute erreur de connexion est signalée à l'interface
             self._close_socket()
             self.connection_failed.emit(str(e))
             return
@@ -142,7 +143,7 @@ class LoadcellWorker(QThread):
                     t = self.tracker.update(frame.seq)
                     if t is not None:  # None : doublon
                         self._handle_sample(t, frame, received_ns)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - fin du thread : l'erreur est signalée, pas perdue
                 if self._running:
                     self.connection_failed.emit(str(e))
                 break
@@ -163,19 +164,15 @@ class LoadcellWorker(QThread):
     def stop_polling(self):
         self._running = False
         if self.sock is not None:
-            try:
+            with contextlib.suppress(OSError):  # connexion déjà perdue
                 m8128.send_command(self.sock, "GSD=STOP")
-            except Exception:
-                pass  # connexion déjà perdue
         self._close_socket()
         self.wait()
 
     def _close_socket(self):
         if self.sock is not None:
-            try:
+            with contextlib.suppress(OSError):
                 self.sock.close()
-            except Exception:
-                pass
 
 def low_pass_filter(data, cutoff=CUTOFF_HZ, fs=FS_LOADCELL):
     """Butterworth d'ordre 3, appliqué dans les deux sens (pas de déphasage)."""

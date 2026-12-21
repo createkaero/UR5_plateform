@@ -41,7 +41,7 @@ def test_accepts_tuples_and_lists():
     Rlc = config.DEFAULT_R_LC_TO_TCP
     readings = synth_readings(rotvecs, Rlc, B_F, W, B_T, COG)
 
-    b_f, w, b_t, r = estimer_biais_et_gravite(
+    _b_f, _w, _b_t, r = estimer_biais_et_gravite(
         [tuple(x) for x in readings], [list(rv) for rv in rotvecs], Rlc
     )
 
@@ -58,7 +58,7 @@ def test_noise_gives_small_error(rng):
         for x in readings
     ]
 
-    b_f, w, b_t, r = estimer_biais_et_gravite(noisy, rotvecs, Rlc)
+    b_f, w, _b_t, r = estimer_biais_et_gravite(noisy, rotvecs, Rlc)
 
     assert_allclose(w, W, atol=0.1)
     assert_allclose(b_f, B_F, atol=0.1)

@@ -6,9 +6,9 @@ s'abonne plus à data_updated : l'affichage, la compensation et le CSV lisent
 le dernier RobotState du worker.
 """
 
+from PyQt6.QtCore import pyqtSignal
 from fakes import FakeLoadcellWorker
 from fakes import FakeReceiveWorker
-from PyQt6.QtCore import pyqtSignal
 from types import SimpleNamespace
 from ur5_plateform.robot_state import IDLE_STATE
 from ur5_plateform.robot_state import RobotState
@@ -123,7 +123,7 @@ def test_ui_tick_hands_all_new_samples_to_the_loadcell_page(win, monkeypatch):
     win._on_ui_tick()
 
     assert len(got) == 2
-    (t1, w1, draw1), (t2, w2, draw2) = got
+    (t1, w1, draw1), (t2, _w2, draw2) = got
     assert t1 == [0.0, 0.001, 0.002] and w1[:, 0].tolist() == [0.0, 1.0, 2.0] and draw1
     assert t2 == [0.003] and not draw2  # page cachée : historique seulement
 

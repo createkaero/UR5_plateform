@@ -1,5 +1,12 @@
 """Page Loadcell."""
 
+from ..config import LOADCELL_HOST_DEFAULT
+from ..config import LOADCELL_PORT_DEFAULT
+from ..config import LOADCELL_SAMPLE_RATE_HZ
+from ..loadcell_processing import BatchLowPass
+from ..loadcell_processing import SampleRing
+from ..loadcell_processing import WRENCH_CHANNELS
+from ..loadcell_processing import block_mean
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QCheckBox
@@ -14,14 +21,6 @@ from PyQt6.QtWidgets import QMessageBox
 from PyQt6.QtWidgets import QPushButton
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
-from ..config import CHANNELS
-from ..config import LOADCELL_HOST_DEFAULT
-from ..config import LOADCELL_PORT_DEFAULT
-from ..config import LOADCELL_SAMPLE_RATE_HZ
-from ..loadcell_processing import BatchLowPass
-from ..loadcell_processing import SampleRing
-from ..loadcell_processing import block_mean
-from ..loadcell_processing import WRENCH_CHANNELS
 import pyqtgraph as pg
 
 # --- PAGE LOAD CELL ---
@@ -38,9 +37,9 @@ class LoadcellPage(QWidget):
     calibration_request = pyqtSignal()
     calibration_parameters_requested = pyqtSignal()
 
-    CHANNELS = list(WRENCH_CHANNELS)
-    UNITS = ["N", "N", "N", "Nm", "Nm", "Nm"]
-    COLORS = ["#e53935", "#43a047", "#1e88e5", "#fb8c00", "#8e24aa", "#00897b"]
+    CHANNELS = WRENCH_CHANNELS
+    UNITS = ("N", "N", "N", "Nm", "Nm", "Nm")
+    COLORS = ("#e53935", "#43a047", "#1e88e5", "#fb8c00", "#8e24aa", "#00897b")
     PLOT_WINDOW_S = 10  # durée affichée par le graphe défilant
     DOWNSAMPLE_SAMPLES_PER_PX = 1.0  # cible du sous-échantillonnage auto (filtre coupé)
     # Filtre actif : points tracés par courbe sur la fenêtre, chacun la moyenne
@@ -267,7 +266,7 @@ class LoadcellPage(QWidget):
             QMessageBox.critical(
                 self,
                 "Erreur Paramètre",
-                f"La valeur de départ est plus grand ou égale à la valeur de fin",
+                "La valeur de départ est plus grand ou égale à la valeur de fin",
             )
         else:
             self.refresh_requested.emit(STEP, START, STOP)
@@ -283,7 +282,7 @@ class LoadcellPage(QWidget):
                 return
 
             self.record_btn.setText("Arrêter l'enregistrement")
-            self.record_status_label.setText(f"Enregistrement en cours")
+            self.record_status_label.setText("Enregistrement en cours")
             self.record_toggled.emit(True, path)
 
         else:

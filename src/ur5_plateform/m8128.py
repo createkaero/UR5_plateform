@@ -6,7 +6,6 @@ sendall, settimeout), ce qui permet de les tester sans matériel.
 """
 
 from dataclasses import dataclass
-import socket
 import struct
 import time
 
@@ -157,7 +156,7 @@ def stop_stream_and_drain(sock):
     while True:
         try:
             chunk = sock.recv(4096)
-        except socket.timeout:
+        except TimeoutError:
             return  # silence : plus rien en transit
         if not chunk:
             raise ConnectionError("Connexion fermée par le capteur.")
@@ -176,7 +175,7 @@ def read_reply(sock, command: str) -> str:
         sock.settimeout(remaining)
         try:
             chunk = sock.recv(1)  # une ligne à la fois : rien n'est lu au-delà
-        except socket.timeout:
+        except TimeoutError:
             continue
         if not chunk:
             raise ConnectionError("Connexion fermée par le capteur.")

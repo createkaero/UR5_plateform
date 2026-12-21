@@ -19,19 +19,19 @@ import numpy as np
 import pytest
 
 # Calibration à vide : plaque de montage seule
-EMPTY = dict(
-    b_f=np.array([1.5, -0.7, 3.2]),
-    w=np.array([0.0, 0.0, -9.81 * 0.40]),
-    b_t=np.array([0.05, -0.12, 0.02]),
-    r=np.array([0.0, 0.001, 0.015]),
-)
+EMPTY = {
+    "b_f": np.array([1.5, -0.7, 3.2]),
+    "w": np.array([0.0, 0.0, -9.81 * 0.40]),
+    "b_t": np.array([0.05, -0.12, 0.02]),
+    "r": np.array([0.0, 0.001, 0.015]),
+}
 # Objet ajouté (sans biais propre)
-PAYLOAD = dict(
-    b_f=np.zeros(3),
-    w=np.array([0.0, 0.0, -9.81 * 1.25]),
-    b_t=np.zeros(3),
-    r=np.array([0.006, -0.010, 0.060]),
-)
+PAYLOAD = {
+    "b_f": np.zeros(3),
+    "w": np.array([0.0, 0.0, -9.81 * 1.25]),
+    "b_t": np.zeros(3),
+    "r": np.array([0.006, -0.010, 0.060]),
+}
 
 
 # --- calc_R_LC_TO_TCP ---
@@ -109,7 +109,7 @@ def test_full_two_pass_calibration_pipeline(rng):
         transformed.append(
             LoadcellTare.Data_transformation(stage1, tuple(x_empty + x_payload), rv)
         )
-    b_f2, w2, b_t2, r2 = estimer_biais_et_gravite(transformed, rotvecs, Rlc)
+    b_f2, w2, _b_t2, r2 = estimer_biais_et_gravite(transformed, rotvecs, Rlc)
 
     assert_allclose(Rlc, R_true, atol=1e-9)
     assert_allclose(w, EMPTY["w"], atol=1e-9)
