@@ -4,10 +4,19 @@ Logique pure (aucune dépendance Qt) : la compensation et l'enregistrement
 s'exécutent sur le thread loadcell, l'affichage sur le thread GUI.
 """
 
+from .compensation import CompensationConfig
 from .compensation import compensate_wrench
 from .compensation import rotation_tcp_to_base
+from _csv import Writer
+from collections import deque
+from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
+from numpy.typing import ArrayLike
+from os import PathLike
 from scipy.signal import lfilter
+from typing import Self
+from typing import TextIO
 import csv
 import math
 import numpy as np
@@ -37,15 +46,23 @@ CSV_HEADER = [
 # --- COMPENSATION ---
 
 
-def compensate(reading, pose, cfg):
+def compensate(
+    reading: Sequence[float], pose: Sequence[float], cfg: CompensationConfig
+) -> tuple[float, ...]:
     """Retire biais et gravité (CompensationConfig cfg) et exprime dans la base."""
+    empty, payload = cfg.empty, cfg.payload
+    assert (
+        empty is not None and payload is not None
+    )  # active seulement après calibration
     Rlc = cfg.R_lc_to_tcp
     R_bt = rotation_tcp_to_base(pose[3:6])  # TCP -> base
     r_ref = cfg.settings.reference_point_tcp(cfg.cog, Rlc, R_bt)
-    return tuple(compensate_wrench(reading, R_bt, Rlc, cfg.empty, cfg.payload, r_ref))
+    return tuple(compensate_wrench(reading, R_bt, Rlc, empty, payload, r_ref))
 
 
-def process(reading, pose, cfg):
+def process(
+    reading: Sequence[float], pose: Sequence[float] | None, cfg: CompensationConfig
+) -> tuple[float, ...]:
     """Lecture brute -> lecture affichée / enregistrée.
 
     Tant que la compensation n'est pas active, la lecture brute passe telle
@@ -68,7 +85,7 @@ class WrenchState:
     raw: tuple  # lecture brute, repère loadcell
     wrench: tuple  # lecture traitée, affichée et enregistrée
     # Moyenne des RunningMean.WINDOW dernières lectures brutes (None avant)
-    raw_mean: tuple = None
+    raw_mean: tuple | None = None
 
 
 class RunningMean:
@@ -82,13 +99,20 @@ class RunningMean:
 
     WINDOW = 1000  # 1 s à 1 kHz
 
-    def __init__(self, window=WINDOW, n_channels=N_WRENCH_CHANNELS):
+    window: int
+    _buf: np.ndarray  # (window, n_channels)
+    _sum: np.ndarray  # (n_channels,)
+    _count: int
+
+    def __init__(
+        self, window: int = WINDOW, n_channels: int = N_WRENCH_CHANNELS
+    ) -> None:
         self.window = window
         self._buf = np.zeros((window, n_channels))
         self._sum = np.zeros(n_channels)
         self._count = 0
 
-    def add(self, values):
+    def add(self, values: ArrayLike) -> tuple[float, ...] | None:
         """Ajoute un échantillon ; retourne la moyenne (tuple) ou None si incomplet."""
         i = self._count % self.window
         if self._count >= self.window:
@@ -106,7 +130,7 @@ class RunningMean:
 # --- ENREGISTREMENT CSV ---
 
 
-def format_float(value):
+def format_float(value: float) -> str:
     """9 chiffres significatifs : relit exactement un float32 (données brutes du
     M8128), sans les 17 chiffres de repr() ; environ 0.9 Go par heure à 1 kHz."""
     return f"{value:.9g}"
@@ -122,30 +146,42 @@ class CsvRecorder:
     Robot      : dernier état publié au moment du traitement de l'échantillon.
     """
 
-    def __init__(self, file):
+    _file: TextIO
+    _writer: Writer
+
+    def __init__(self, file: TextIO) -> None:
         self._file = file
         self._writer = csv.writer(file)
         self._writer.writerow(CSV_HEADER)
 
     @classmethod
-    def open(cls, path):
+    def open(cls, path: str | PathLike[str]) -> Self:
         """Ouvre (écrase) le fichier ; lève OSError si impossible."""
         return cls(open(path, "w", newline=""))
 
-    def record(self, timestamp_ns, pc_time_ns, wrench, pose, speed):
+    def record(
+        self,
+        timestamp_ns: int,
+        pc_time_ns: int,
+        wrench: Iterable[float],
+        pose: Iterable[float],
+        speed: Iterable[float],
+    ) -> None:
         floats = (*wrench, *pose, *speed)
         self._writer.writerow(
             [int(timestamp_ns), *(format_float(v) for v in floats), int(pc_time_ns)]
         )
 
-    def close(self):
+    def close(self) -> None:
         self._file.close()
 
 
 # --- AFFICHAGE ---
 
 
-def drain(queue):
+def drain[W: Sequence[float]](
+    queue: deque[tuple[float, W]],
+) -> tuple[np.ndarray, np.ndarray] | None:
     """Vide une file (deque) de (t, wrench) remplie par un autre thread.
 
     Retourne (t (n,), wrench (n, 6)) ou None si elle est vide. Seuls les
@@ -169,7 +205,12 @@ class BatchLowPass:
     en lots ne change rien au résultat.
     """
 
-    def __init__(self, cutoff_hz, sample_rate_hz):
+    cutoff_hz: float
+    sample_rate_hz: float
+    alpha: float
+    _zi: np.ndarray | None  # état du filtre, (n_channels,)
+
+    def __init__(self, cutoff_hz: float, sample_rate_hz: float) -> None:
         self.cutoff_hz = cutoff_hz
         self.sample_rate_hz = sample_rate_hz
         dt = 1.0 / sample_rate_hz
@@ -177,10 +218,10 @@ class BatchLowPass:
         self.alpha = dt / (rc + dt)
         self.reset()
 
-    def reset(self):
+    def reset(self) -> None:
         self._zi = None
 
-    def __call__(self, x):
+    def __call__(self, x: ArrayLike) -> np.ndarray:
         x = np.asarray(x, float)
         if len(x) == 0:
             return x
@@ -195,7 +236,14 @@ class BatchLowPass:
 class SampleRing:
     """Les `capacity` derniers échantillons (t, valeurs), pour le graphe défilant."""
 
-    def __init__(self, capacity, n_channels=N_WRENCH_CHANNELS):
+    capacity: int
+    _t: np.ndarray  # (capacity,)
+    _y: np.ndarray  # (capacity, n_channels)
+    _end: int
+    count: int
+    total: int
+
+    def __init__(self, capacity: int, n_channels: int = N_WRENCH_CHANNELS) -> None:
         self.capacity = capacity
         self._t = np.zeros(capacity)
         self._y = np.zeros((capacity, n_channels))
@@ -203,12 +251,12 @@ class SampleRing:
         self.count = 0
         self.total = 0  # échantillons ajoutés depuis clear() ; le plus ancien gardé a l'indice total - count
 
-    def clear(self):
+    def clear(self) -> None:
         self._end = 0
         self.count = 0
         self.total = 0
 
-    def extend(self, t, y):
+    def extend(self, t: Sequence[float] | np.ndarray, y: ArrayLike) -> None:
         self.total += len(t)
         t = np.asarray(t, float)[-self.capacity :]
         y = np.asarray(y, float)[-self.capacity :]
@@ -219,13 +267,15 @@ class SampleRing:
         self._end = (self._end + n) % self.capacity
         self.count = min(self.count + n, self.capacity)
 
-    def view(self):
+    def view(self) -> tuple[np.ndarray, np.ndarray]:
         """(t, valeurs) dans l'ordre chronologique (copies)."""
         idx = (self._end - self.count + np.arange(self.count)) % self.capacity
         return self._t[idx], self._y[idx]
 
 
-def block_mean(t, y, block, first_index):
+def block_mean(
+    t: ArrayLike, y: ArrayLike, block: int, first_index: int
+) -> tuple[np.ndarray, np.ndarray]:
     """Moyenne par blocs de `block` échantillons : (t moyen, y moyen) par bloc.
 
     Les frontières de blocs sont alignées sur l'indice absolu des échantillons

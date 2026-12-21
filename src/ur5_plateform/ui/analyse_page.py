@@ -4,8 +4,10 @@ from .. import config
 from ..analyses import analyse_aero
 from ..analyses import analyse_inertie
 from ..analyses import analyse_loadcell
+from ..qt_signal import Signal
+from PyQt6.QtCore import QObject
 from PyQt6.QtCore import QThread
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QFileDialog
 from PyQt6.QtWidgets import QFormLayout
 from PyQt6.QtWidgets import QGroupBox
@@ -17,23 +19,37 @@ from PyQt6.QtWidgets import QPushButton
 from PyQt6.QtWidgets import QTextEdit
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
+from collections.abc import Callable
 from pathlib import Path
 import traceback
+
+# (chemin_csv, dossier_sortie, V_VENT, RHO, S_REF, C_REF, B_REF) ; retour ignoré
+FonctionAnalyse = Callable[[str, str, float, float, float, float, float], object]
 
 
 class AnalyseThread(QThread):
     """Exécute une fonction de traitement dans un thread séparé."""
 
-    termine = pyqtSignal(str)  # message de succès
-    erreur = pyqtSignal(str)  # message d'erreur (traceback)
+    termine = Signal(str)  # message de succès
+    erreur = Signal(str)  # message d'erreur (traceback)
 
-    def __init__(self, fonction, chemin_csv: str, nom: str, parent=None):
+    fonction: FonctionAnalyse
+    chemin_csv: str
+    nom: str
+
+    def __init__(
+        self,
+        fonction: FonctionAnalyse,
+        chemin_csv: str,
+        nom: str,
+        parent: QObject | None = None,
+    ) -> None:
         super().__init__(parent)
         self.fonction = fonction
         self.chemin_csv = chemin_csv
         self.nom = nom
 
-    def run(self):
+    def run(self) -> None:
         try:
             dossier = str(Path(self.chemin_csv).parent)
             self.fonction(
@@ -53,7 +69,17 @@ class AnalyseThread(QThread):
 
 
 class PageAnalyse(QWidget):
-    def __init__(self):
+    thread_actif: AnalyseThread | None
+    champ_fichier: QLineEdit
+    bouton_parcourir: QPushButton
+    champs_param: dict[str, QLineEdit]
+    bouton_confirmer: QPushButton
+    bouton_inertie: QPushButton
+    bouton_aero: QPushButton
+    bouton_loadcell: QPushButton
+    journal: QTextEdit
+
+    def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Analyse de données")
         self.resize(600, 500)
@@ -135,10 +161,10 @@ class PageAnalyse(QWidget):
         self.maj_etat_boutons()
 
     # ------------------------------------------------------------------
-    def confirmer_parametres(self):
+    def confirmer_parametres(self) -> None:
         """Valide les champs puis met à jour les variables globales du fichier."""
 
-        valeurs = {}
+        valeurs: dict[str, float] = {}
         for nom, champ in self.champs_param.items():
             texte = champ.text().strip().replace(",", ".")  # accepte la virgule
             try:
@@ -169,7 +195,7 @@ class PageAnalyse(QWidget):
             + ", ".join(f"{k} = {v}" for k, v in valeurs.items())
         )
 
-    def choisir_fichier(self):
+    def choisir_fichier(self) -> None:
         chemin, _ = QFileDialog.getOpenFileName(
             self,
             "Choisir un fichier CSV",
@@ -181,7 +207,7 @@ class PageAnalyse(QWidget):
             self.journal.append(f"Fichier sélectionné : {chemin}")
             self.maj_etat_boutons()
 
-    def maj_etat_boutons(self):
+    def maj_etat_boutons(self) -> None:
         """Active les boutons seulement si un fichier est choisi et qu'aucun calcul n'est en cours."""
         libre = self.thread_actif is None
         pret = bool(self.champ_fichier.text()) and libre
@@ -190,7 +216,7 @@ class PageAnalyse(QWidget):
         self.bouton_parcourir.setEnabled(libre)
         self.bouton_confirmer.setEnabled(libre)  # pas de changement pendant un calcul
 
-    def lancer_analyse(self, fonction, nom: str):
+    def lancer_analyse(self, fonction: FonctionAnalyse, nom: str) -> None:
         chemin = self.champ_fichier.text()
         if not chemin or not Path(chemin).is_file():
             QMessageBox.warning(
@@ -206,20 +232,23 @@ class PageAnalyse(QWidget):
         self.thread_actif.start()
         self.maj_etat_boutons()
 
-    def sur_succes(self, message: str):
+    def sur_succes(self, message: str) -> None:
         self.journal.append(message)
 
-    def sur_erreur(self, trace: str):
+    def sur_erreur(self, trace: str) -> None:
         self.journal.append(f"Erreur :\n{trace}")
         QMessageBox.critical(self, "Erreur", "Le traitement a échoué. Voir le journal.")
 
-    def sur_fin_thread(self):
-        self.thread_actif.deleteLater()
+    def sur_fin_thread(self) -> None:
+        if self.thread_actif is not None:
+            self.thread_actif.deleteLater()
         self.thread_actif = None
         self.maj_etat_boutons()
 
-    def closeEvent(self, event):
+    # Stubs PyQt6 : l'événement est annoté QCloseEvent | None (jamais None en pratique)
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         # Évite de fermer la fenêtre pendant qu'un thread tourne
         if self.thread_actif is not None and self.thread_actif.isRunning():
             self.thread_actif.wait()
+        assert event is not None  # Qt passe toujours l'événement
         event.accept()

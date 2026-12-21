@@ -3,11 +3,13 @@
 from .config import UR5_DH_A
 from .config import UR5_DH_ALPHA
 from .config import UR5_DH_D
+from collections.abc import Sequence
+from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 
 
-def dh_transform(a, d, alpha, theta):
+def dh_transform(a: float, d: float, alpha: float, theta: float) -> np.ndarray:
     ct, st = np.cos(theta), np.sin(theta)
     ca, sa = np.cos(alpha), np.sin(alpha)
 
@@ -21,7 +23,8 @@ def dh_transform(a, d, alpha, theta):
     )
 
 
-def ur5_joint_positions(joint_angles):
+def ur5_joint_positions(joint_angles: Sequence[float]) -> np.ndarray:
+    """Positions (7, 3) de la base et de chaque articulation, repère base (m)."""
     T = np.eye(4)
     positions = [T[:3, 3].copy()]
     for i in range(6):
@@ -31,16 +34,16 @@ def ur5_joint_positions(joint_angles):
     return np.array(positions)
 
 
-def rotvec_to_matrix(rv):
+def rotvec_to_matrix(rv: ArrayLike) -> np.ndarray:
     return R.from_rotvec(np.asarray(rv, dtype=float)).as_matrix()
 
 
-def matrix_to_rotvec(M):
+def matrix_to_rotvec(M: np.ndarray) -> np.ndarray:
     # scipy passe par les quaternions : stable même à 180° (outil vers le bas)
     return R.from_matrix(M).as_rotvec()
 
 
-def rotation_matrix_to_euler_xyz(R):
+def rotation_matrix_to_euler_xyz(R: np.ndarray) -> np.ndarray:
     sy = np.sqrt(R[0, 0] ** 2 + R[1, 0] ** 2)
     singular = sy < 1e-6
     if not singular:
@@ -55,7 +58,7 @@ def rotation_matrix_to_euler_xyz(R):
     return np.array([x, y, z])
 
 
-def elementary_rotation(axis_index, angle):
+def elementary_rotation(axis_index: int, angle: float) -> np.ndarray:
     c, s = np.cos(angle), np.sin(angle)
     if axis_index == 0:
         return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])

@@ -16,6 +16,7 @@ dependencies = [
     "PyOpenGL==3.1.10",
     "PyOpenGL-accelerate==3.1.10",
     "ur-rtde==1.6.5",
+    "scipy-stubs>=1.18.1.1",
 ]
 
 [project.scripts]
@@ -36,6 +37,17 @@ testpaths = ["tests"]
 [tool.ruff]
 extend-exclude = ["Old version"]  # anciennes versions archivées, non maintenues
 
+[tool.ruff.lint]
+# Annotations obligatoires : arguments, retours, *args / **kwargs
+extend-select = ["ANN"]
+# Any reste permis : ur_rtde (modules compilés sans stubs), callbacks génériques
+ignore = ["ANN401"]
+
+[tool.ruff.lint.per-file-ignores]
+# Arguments des tests : fixtures injectées par pytest, que pyrefly ne vérifie
+# pas ; les fonctions utilitaires des tests sont tout de même annotées.
+"tests/test_*.py" = ["ANN001"]
+
 [tool.ruff.lint.isort]
 # Style du projet : un nom par ligne, lignes « from » d'abord, un seul bloc
 force-single-line = true
@@ -43,3 +55,16 @@ from-first = true
 no-sections = true
 case-sensitive = true
 order-by-type = false
+
+[tool.pyrefly]
+project-includes = [
+    "**/*.py*",
+    "**/*.ipynb",
+]
+project-excludes = [
+    "Old version/**",  # anciennes versions archivées, non maintenues
+]
+# tests : pytest y importe conftest, fakes, fake_m8128 comme modules de premier niveau
+search-path = ["src", "tests"]
+# ur_rtde : modules compilés (.pyd) sans stubs
+ignore-missing-imports = ["rtde_control", "rtde_receive"]

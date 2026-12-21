@@ -5,7 +5,7 @@ sont remplacées par un enregistreur et le robot par un faux rtde_c.
 """
 
 from PyQt6.QtCore import QObject
-from PyQt6.QtCore import pyqtSignal
+from collections.abc import Iterator
 from fakes import FakeLoadcellWorker
 from fakes import FakeReceiveWorker
 from numpy.testing import assert_allclose
@@ -14,7 +14,9 @@ from types import SimpleNamespace
 from ur5_plateform.compensation import CalibrationResult
 from ur5_plateform.compensation import GravityModel
 from ur5_plateform.loadcell_processing import compensate
+from ur5_plateform.qt_signal import Signal
 from ur5_plateform.robot_state import RobotState
+from ur5_plateform.ui.main_window import MainWindow
 import numpy as np
 import pytest
 
@@ -37,28 +39,31 @@ PAYLOAD_RESULT = CalibrationResult(R_CALIB, PAYLOAD)
 
 
 class FakeCalibThread(QObject):
-    failed = pyqtSignal(str)
+    failed = Signal(str)
 
-    def __init__(self):
+    calls: list[str | tuple[str, bool]]
+    second_pass: bool
+
+    def __init__(self) -> None:
         super().__init__()
         self.calls = []
         self.second_pass = False
 
-    def wait(self, *args):
+    def wait(self, *args: object) -> None:
         self.calls.append("wait")
 
-    def start(self):
+    def start(self) -> None:
         self.calls.append(("start", self.second_pass))
 
-    def isRunning(self):
+    def isRunning(self) -> bool:
         return False
 
 
 @pytest.fixture
-def window(qapp, monkeypatch):
+def window(qapp, monkeypatch) -> Iterator[tuple[MainWindow, list[str]]]:
     from ur5_plateform.ui import main_window
 
-    messages = []
+    messages: list[str] = []
     monkeypatch.setattr(
         main_window.QMessageBox,
         "warning",
@@ -67,16 +72,18 @@ def window(qapp, monkeypatch):
     win = main_window.MainWindow()
     win.rtde_c = SimpleNamespace(tcp_calls=[])
     win.rtde_c.setTcp = lambda pose: win.rtde_c.tcp_calls.append(list(pose))
-    win.calib = FakeCalibThread()
-    win.receive_worker = FakeReceiveWorker()
-    win.loadcell_worker = FakeLoadcellWorker()
-    win.loadcell_worker.publish((1.0, 2.0, 3.0, 0.1, 0.2, 0.3))
+    monkeypatch.setattr(win, "calib", FakeCalibThread(), raising=False)
+    # Faux workers (sans thread) à la place des vrais : même interface vue par MainWindow
+    monkeypatch.setattr(win, "receive_worker", FakeReceiveWorker())
+    loadcell_worker = FakeLoadcellWorker()
+    loadcell_worker.publish((1.0, 2.0, 3.0, 0.1, 0.2, 0.3))
+    monkeypatch.setattr(win, "loadcell_worker", loadcell_worker)
     yield win, messages
     win.rtde_c = None
     win.deleteLater()
 
 
-def test_empty_pass_stores_params_and_starts_second_pass(window):
+def test_empty_pass_stores_params_and_starts_second_pass(window) -> None:
     win, messages = window
 
     win._on_calibration_data(EMPTY_RESULT)
@@ -91,7 +98,7 @@ def test_empty_pass_stores_params_and_starts_second_pass(window):
     assert len(messages) == 2
 
 
-def test_new_calibration_suspends_previous_compensation(window):
+def test_new_calibration_suspends_previous_compensation(window) -> None:
     """Sinon l'ancien objet serait compensé avec la nouvelle passe à vide."""
     win, _ = window
     win._on_calibration_data(EMPTY_RESULT)
@@ -105,7 +112,7 @@ def test_new_calibration_suspends_previous_compensation(window):
     assert win.compensation.payload is None
 
 
-def test_second_pass_finishes_calibration(window):
+def test_second_pass_finishes_calibration(window) -> None:
     win, messages = window
     win._on_calibration_data(EMPTY_RESULT)
     messages.clear()
@@ -138,7 +145,7 @@ def test_second_pass_finishes_calibration(window):
     assert any(f"X = {expected_tcp[0] * 1000}" in m for m in messages)
 
 
-def test_readings_are_compensated_after_calibration(window):
+def test_readings_are_compensated_after_calibration(window) -> None:
     """Le vrai traitement du thread loadcell, avec la configuration de la fenêtre."""
     from ur5_plateform.loadcell import LoadcellWorker
     from ur5_plateform.m8128 import Frame
@@ -155,6 +162,8 @@ def test_readings_are_compensated_after_calibration(window):
 
     worker._handle_sample(0.0, Frame(1, reading), 0)
 
-    assert_allclose(worker.latest.wrench, compensate(reading, pose, win.compensation))
-    assert not np.allclose(worker.latest.wrench, reading)
-    assert worker.latest.raw == reading
+    latest = worker.latest
+    assert latest is not None
+    assert_allclose(latest.wrench, compensate(reading, pose, win.compensation))
+    assert not np.allclose(latest.wrench, reading)
+    assert latest.raw == reading

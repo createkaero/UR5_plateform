@@ -1,7 +1,7 @@
 """Page Connexion."""
 
+from ..qt_signal import Signal
 from PyQt6.QtCore import Qt
-from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QFormLayout
 from PyQt6.QtWidgets import QGroupBox
 from PyQt6.QtWidgets import QLabel
@@ -14,10 +14,15 @@ from PyQt6.QtWidgets import QWidget
 
 
 class ConnectionPage(QWidget):
-    connect_requested = pyqtSignal(str)
+    connect_requested = Signal(str)
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    ip_input: QLineEdit
+    connect_btn: QPushButton
+    info_label: QLabel
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
+        super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
 
         layout = QVBoxLayout(self)
         layout.addStretch()
@@ -40,8 +45,8 @@ class ConnectionPage(QWidget):
         layout.addWidget(box, alignment=Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
 
-    def set_status(self, message):
+    def set_status(self, message: str) -> None:
         self.info_label.setText(message)
 
-    def set_connecting(self, connecting):
+    def set_connecting(self, connecting: bool) -> None:
         self.connect_btn.setEnabled(not connecting)

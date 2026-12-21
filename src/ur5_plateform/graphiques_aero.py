@@ -17,9 +17,14 @@ tangage_deg, roulis_deg, lacet_deg, CL, CD, CYw, Cl, Cm, Cn (+ _std pour les
 coefficients du repère avion).
 """
 
+from collections.abc import Callable
+from collections.abc import Sequence
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from numpy.typing import ArrayLike
 from pathlib import Path
 import numpy as np
+import pandas as pd
 
 COEFFS = ["CX", "CY", "CZ", "Cl", "Cm", "Cn"]
 
@@ -57,11 +62,13 @@ LABELS_X = {
 # ============================================================
 
 
-def _enregistrer(fig, sortie, prefixe, nom):
+def _enregistrer(fig: Figure, sortie: str | Path, prefixe: str, nom: str) -> None:
     fig.savefig(Path(sortie) / f"{prefixe}_{nom}.png", dpi=150)
 
 
-def _selection(paliers, x_col, autres, tol_deg):
+def _selection(
+    paliers: pd.DataFrame, x_col: str, autres: list[str], tol_deg: float
+) -> pd.DataFrame:
     """Paliers où les autres angles sont ≈ 0 (|angle| < tol), triés selon x_col."""
     masque = np.ones(len(paliers), dtype=bool)
     for c in autres:
@@ -70,7 +77,7 @@ def _selection(paliers, x_col, autres, tol_deg):
     return paliers.loc[masque].sort_values(x_col)
 
 
-def _ajuste_droite(x_deg, y):
+def _ajuste_droite(x_deg: ArrayLike, y: ArrayLike) -> tuple[float, float, float] | None:
     """Droite y = ordonnée + pente·x (x en rad). Renvoie (pente, ordonnée, sigma_pente)."""
     x = np.radians(np.asarray(x_deg, dtype=float))
     y = np.asarray(y, dtype=float)
@@ -87,7 +94,9 @@ def _ajuste_droite(x_deg, y):
     return float(pente), float(ordonnee), sigma
 
 
-def _ajuste_parabole(x_deg, y):
+def _ajuste_parabole(
+    x_deg: ArrayLike, y: ArrayLike
+) -> tuple[float, float, float, float] | None:
     """Parabole y = a·x² + b·x + c (x en rad). Renvoie (a, b, c, sigma_a) ou None."""
     x = np.radians(np.asarray(x_deg, dtype=float))
     y = np.asarray(y, dtype=float)
@@ -106,32 +115,32 @@ def _ajuste_parabole(x_deg, y):
     return float(a), float(b), float(c), sigma_a
 
 
-def _interp_cm(pente):
+def _interp_cm(pente: float) -> str:
     return "Stable in pitch (Cm_α < 0)" if pente < 0 else "Unstable in pitch (Cm_α > 0)"
 
 
-def _interp_cn(pente):
+def _interp_cn(pente: float) -> str:
     if pente > 0:
         return "Directionally stable (weathercock)"
     return "Directionally unstable"
 
 
-def _interp_cl(pente):
+def _interp_cl(pente: float) -> str:
     if pente < 0:
         return "Stabilizing dihedral effect (Cl_β < 0)"
     return "Destabilizing dihedral effect (Cl_β > 0)"
 
 
 def _courbe(
-    ax,
-    d,
-    x_col,
-    nom,
-    symbole=None,
-    interpretation=None,
-    pente_theorique=None,
-    fit=True,
-):
+    ax: Axes,
+    d: pd.DataFrame,
+    x_col: str,
+    nom: str,
+    symbole: str | None = None,
+    interpretation: Callable[[float], str] | None = None,
+    pente_theorique: float | None = None,
+    fit: bool = True,
+) -> None:
     """Mesures (avec barres d'erreur si dispo) + droite d'ajustement annotée."""
     x, y = d[x_col].to_numpy(), d[nom].to_numpy()
     couleur = COULEURS.get(nom, "C0")
@@ -157,7 +166,7 @@ def _courbe(
                 color=couleur, label="Linear fit",
             )  # fmt: skip
 
-            lignes = []
+            lignes: list[str] = []
             if symbole:
                 txt = f"{symbole} = {pente:.2f}"
                 if np.isfinite(sigma):
@@ -186,7 +195,7 @@ def _courbe(
     ax.legend(loc="lower right", fontsize=8)
 
 
-def _courbe_parabole(ax, d, x_col, nom):
+def _courbe_parabole(ax: Axes, d: pd.DataFrame, x_col: str, nom: str) -> None:
     """Mesures (avec barres d'erreur si dispo) + parabole d'ajustement annotée."""
     x, y = d[x_col].to_numpy(), d[nom].to_numpy()
     couleur = COULEURS.get(nom, "C0")
@@ -237,17 +246,17 @@ def _courbe_parabole(ax, d, x_col, nom):
 
 
 def tracer_graphiques_aero(
-    paliers,
-    noms,
-    M,
-    E,
-    r2,
-    sortie,
-    prefixe,
-    ar=None,
-    e_oswald=0.9,
-    tol_deg=1.0,
-):
+    paliers: pd.DataFrame,
+    noms: Sequence[str],
+    M: pd.DataFrame,
+    E: pd.DataFrame,
+    r2: Sequence[float] | np.ndarray,
+    sortie: str | Path,
+    prefixe: str,
+    ar: float | None = None,
+    e_oswald: float = 0.9,
+    tol_deg: float = 1.0,
+) -> None:
     """
     paliers  : DataFrame des paliers (voir en-tête du module)
     noms     : régresseurs utilisés (liste, ex. ["1", "alpha", "beta", "phi"])
@@ -377,7 +386,7 @@ def tracer_graphiques_aero(
     ax = fig.subplots()
     ax.axis("off")
 
-    tableau = []
+    tableau: list[list[str]] = []
     for nom in COEFFS:
         ligne = [nom]
         for param in noms:

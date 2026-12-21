@@ -16,13 +16,13 @@ B_T = np.array([0.05, -0.12, 0.02])  # N·m
 COG = np.array([0.004, -0.012, 0.035])  # m, repère loadcell
 
 
-def test_skew_matches_cross_product(rng):
+def test_skew_matches_cross_product(rng) -> None:
     a, b = rng.normal(size=3), rng.normal(size=3)
     assert_allclose(skew(a) @ b, np.cross(a, b))
 
 
 @pytest.mark.parametrize("use_default_rotation", [True, False])
-def test_recovers_parameters_from_calibration_points(rng, use_default_rotation):
+def test_recovers_parameters_from_calibration_points(rng, use_default_rotation) -> None:
     Rlc = config.DEFAULT_R_LC_TO_TCP if use_default_rotation else random_rotation(rng)
     rotvecs = calibration_rotvecs()
     readings = synth_readings(rotvecs, Rlc, B_F, W, B_T, COG)
@@ -35,7 +35,7 @@ def test_recovers_parameters_from_calibration_points(rng, use_default_rotation):
     assert_allclose(r, COG, atol=1e-9)
 
 
-def test_accepts_tuples_and_lists():
+def test_accepts_tuples_and_lists() -> None:
     """La séquence passe des tuples (lectures) et des listes (pose[3:])."""
     rotvecs = calibration_rotvecs()
     Rlc = config.DEFAULT_R_LC_TO_TCP
@@ -48,7 +48,7 @@ def test_accepts_tuples_and_lists():
     assert_allclose(r, COG, atol=1e-9)
 
 
-def test_noise_gives_small_error(rng):
+def test_noise_gives_small_error(rng) -> None:
     """Bruit réaliste de capteur : l'erreur d'estimation reste bornée."""
     rotvecs = calibration_rotvecs()
     Rlc = config.DEFAULT_R_LC_TO_TCP

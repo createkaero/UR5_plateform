@@ -1,8 +1,11 @@
 """compensation.py : retrait biais/gravité et changement de repère des lectures."""
 
+from collections.abc import Sequence
 from conftest import random_rotation
 from conftest import synth_readings
+from numpy import ndarray
 from numpy.testing import assert_allclose
+from numpy.typing import ArrayLike
 from scipy.spatial.transform import Rotation as R
 from ur5_plateform import config
 from ur5_plateform.compensation import CalibrationSettings
@@ -26,7 +29,14 @@ PAYLOAD = GravityModel(
 )
 
 
-def legacy_compensate(reading, pose, Rlc, empty, payload, r_ref):
+def legacy_compensate(
+    reading: ArrayLike,
+    pose: Sequence[float] | ndarray,
+    Rlc: ndarray,
+    empty: GravityModel,
+    payload: GravityModel,
+    r_ref: ndarray,
+) -> tuple[float, ...]:
     """Copie conforme de MainWindow._compensate avant l'extraction (commit 79e4410)."""
     reading = np.asarray(reading, dtype=float)
     R_bt = R.from_rotvec(pose[3:6]).as_matrix()
@@ -44,19 +54,24 @@ def legacy_compensate(reading, pose, Rlc, empty, payload, r_ref):
     return tuple(np.concatenate([F_world, M_world]))
 
 
-def random_gravity_model(rng):
+def random_gravity_model(rng: np.random.Generator) -> GravityModel:
     return GravityModel(*(rng.normal(size=3) for _ in range(4)))
 
 
-def model_reading(rv, Rlc, *models):
+def model_reading(
+    rv: Sequence[float] | ndarray, Rlc: ndarray, *models: GravityModel
+) -> ndarray:
     """Lecture brute que produiraient les modèles (somme) à l'orientation rv."""
-    return sum(synth_readings([rv], Rlc, m.b_f, m.w, m.b_t, m.r)[0] for m in models)
+    return sum(
+        (synth_readings([rv], Rlc, m.b_f, m.w, m.b_t, m.r)[0] for m in models),
+        np.zeros(6),
+    )
 
 
 # --- Équivalence avec l'ancienne implémentation ---
 
 
-def test_matches_legacy_implementation(rng):
+def test_matches_legacy_implementation(rng) -> None:
     for _ in range(200):
         reading = rng.normal(scale=20, size=6)
         pose = np.concatenate([rng.normal(size=3), rng.normal(size=3)])
@@ -72,7 +87,7 @@ def test_matches_legacy_implementation(rng):
         assert_allclose(new, old, rtol=1e-12, atol=1e-12)
 
 
-def test_accepts_tuple_reading_and_list_pose():
+def test_accepts_tuple_reading_and_list_pose() -> None:
     """La lecture arrive en tuple et la pose RTDE en liste."""
     reading = (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)
     pose = [0.2, 0.1, 0.8, 0.1, -0.2, 0.3]
@@ -93,7 +108,7 @@ def test_accepts_tuple_reading_and_list_pose():
 
 
 @pytest.mark.parametrize("seed", range(5))
-def test_static_reading_compensates_to_zero(seed):
+def test_static_reading_compensates_to_zero(seed) -> None:
     """Robot immobile, aucun effort externe : la sortie doit être nulle."""
     rng = np.random.default_rng(seed)
     Rlc = random_rotation(rng, max_angle=0.3)
@@ -112,7 +127,7 @@ def test_static_reading_compensates_to_zero(seed):
     assert_allclose(out, 0, atol=1e-9)
 
 
-def test_external_force_expressed_in_base_frame(rng):
+def test_external_force_expressed_in_base_frame(rng) -> None:
     Rlc = random_rotation(rng, max_angle=0.3)
     rv = R.from_matrix(random_rotation(rng)).as_rotvec()
     R_bt = rotation_tcp_to_base(rv)
@@ -128,7 +143,7 @@ def test_external_force_expressed_in_base_frame(rng):
     assert_allclose(out[3:], M_ext_base, atol=1e-9)
 
 
-def test_moment_transported_to_reference_point(rng):
+def test_moment_transported_to_reference_point(rng) -> None:
     """Une force pure appliquée au point de référence ne donne aucun moment."""
     Rlc = random_rotation(rng, max_angle=0.3)
     rv = R.from_matrix(random_rotation(rng)).as_rotvec()
@@ -148,7 +163,7 @@ def test_moment_transported_to_reference_point(rng):
 # --- CalibrationSettings ---
 
 
-def test_reference_point_cog_mode(rng):
+def test_reference_point_cog_mode(rng) -> None:
     Rlc, R_bt = random_rotation(rng), random_rotation(rng)
     cog = np.array([0.01, 0.02, 0.03])
     st = CalibrationSettings(ref_mode="cog")
@@ -157,7 +172,7 @@ def test_reference_point_cog_mode(rng):
     assert_allclose(st.reference_point_tcp(None, Rlc, R_bt), np.zeros(3))
 
 
-def test_reference_point_custom_mode_is_base_to_tcp(rng):
+def test_reference_point_custom_mode_is_base_to_tcp(rng) -> None:
     Rlc, R_bt = random_rotation(rng), random_rotation(rng)
     point_base = np.array([0.1, -0.2, 0.05])
     st = CalibrationSettings(ref_mode="custom", custom_point=point_base)
@@ -165,18 +180,18 @@ def test_reference_point_custom_mode_is_base_to_tcp(rng):
     assert_allclose(st.reference_point_tcp(None, Rlc, R_bt), R_bt.T @ point_base)
 
 
-def test_reference_point_loadcell_mode(rng):
+def test_reference_point_loadcell_mode(rng) -> None:
     st = CalibrationSettings(ref_mode="loadcell")
     out = st.reference_point_tcp(np.ones(3), random_rotation(rng), random_rotation(rng))
     assert_allclose(out, np.zeros(3))
 
 
-def test_add_offsets():
+def test_add_offsets() -> None:
     st = CalibrationSettings(offsets=np.arange(6.0))
     assert_allclose(st.add_offsets((1, 1, 1, 1, 1, 1)), np.arange(6.0) + 1)
 
 
-def test_default_settings_are_independent():
+def test_default_settings_are_independent() -> None:
     a, b = CalibrationSettings(), CalibrationSettings()
     a.offsets[0] = 5.0
     assert b.offsets[0] == 0.0
@@ -185,7 +200,7 @@ def test_default_settings_are_independent():
 # --- Branchement dans loadcell_processing (anciennement MainWindow._compensate) ---
 
 
-def test_compensate_with_config_matches_legacy(rng):
+def test_compensate_with_config_matches_legacy(rng) -> None:
     from ur5_plateform.compensation import CompensationConfig
     from ur5_plateform.loadcell_processing import compensate
 

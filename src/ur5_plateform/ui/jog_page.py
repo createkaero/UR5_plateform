@@ -14,9 +14,9 @@ from ..maths import matrix_to_rotvec
 from ..maths import rotation_matrix_to_euler_xyz
 from ..maths import rotvec_to_matrix
 from ..maths import ur5_joint_positions
+from ..qt_signal import Signal
 from PyQt6.QtCore import QTimer
 from PyQt6.QtCore import Qt
-from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QComboBox
 from PyQt6.QtWidgets import QDoubleSpinBox
@@ -32,6 +32,8 @@ from PyQt6.QtWidgets import QSlider
 from PyQt6.QtWidgets import QTabWidget
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
+from collections.abc import Iterable
+from collections.abc import Sequence
 import numpy as np
 import pyqtgraph.opengl as gl
 
@@ -39,15 +41,54 @@ import pyqtgraph.opengl as gl
 
 
 class JogPage(QWidget):
-    action_requested = pyqtSignal(object)
-    freehand_toggled = pyqtSignal(bool)
-    tcp_selected = pyqtSignal(list)
-    capture_requested = pyqtSignal()
-    request_ik = pyqtSignal(list)
+    action_requested = Signal(object)
+    freehand_toggled = Signal(bool)
+    tcp_selected = Signal(list)
+    capture_requested = Signal()
+    request_ik = Signal(list)
     CHANNELS = ("X", "Y", "Z", "Rx", "Ry", "Rz")
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    current_pose: list[float] | None
+    current_joints: list[float] | None
+    freehand_active: bool
+    busy: bool
+    linear_speed_m_s: float
+    joint_speed_rad_s: float
+    jog_frame: str  # "base" ou "tool"
+    control_mode: str  # "position" ou "velocity"
+    # (genre "tcp" / "joint", indice d'axe, direction ±1)
+    _active_velocity: tuple[str, int, int] | None
+    _pending_hold_action: tuple[str, int, int] | None
+    tcp_reference_matrix: np.ndarray  # (3, 3)
+    hold_timer: QTimer
+    tcp_combo: QComboBox
+    frame_combo: QComboBox
+    mode_combo: QComboBox
+    home_btn: QPushButton
+    linear_speed_slider: QSlider
+    linear_speed_label: QLabel
+    joint_speed_slider: QSlider
+    joint_speed_label: QLabel
+    tabs: QTabWidget
+    reading_labels: dict[str, QLabel]
+    gl_view: gl.GLViewWidget
+    arm_line: gl.GLLinePlotItem
+    joint_points: gl.GLScatterPlotItem
+    GoTo_point: gl.GLScatterPlotItem
+    tcp_jog_buttons: list[QPushButton]
+    joint_jog_buttons: list[QPushButton]
+    freehand_btn: QPushButton
+    spin_boxes: dict[str, QDoubleSpinBox]
+    tcp_goto_buttons: list[QPushButton]
+    joint_limit_bars: list[QProgressBar]
+    joint_limit_labels: list[QLabel]
+    tcp_angle_labels: list[QLabel]
+    tare_angles_btn: QPushButton
+    reset_angles_tare_btn: QPushButton
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
+        super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
         self.current_pose = None
         self.current_joints = None
         self.freehand_active = False
@@ -194,7 +235,7 @@ class JogPage(QWidget):
         self.set_controls_enabled(False)
 
     # ONGLETS JOG
-    def _build_tcp_tab(self):
+    def _build_tcp_tab(self) -> QWidget:
         w = QWidget()
         grid = QGridLayout(w)
         self.tcp_jog_buttons = []
@@ -224,7 +265,7 @@ class JogPage(QWidget):
 
         return w
 
-    def _build_joint_tab(self):
+    def _build_joint_tab(self) -> QWidget:
         w = QWidget()
         grid = QGridLayout(w)
 
@@ -256,7 +297,7 @@ class JogPage(QWidget):
 
         return w
 
-    def _build_freehand_tab(self):
+    def _build_freehand_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
         info = QLabel(
@@ -276,7 +317,7 @@ class JogPage(QWidget):
 
         return w
 
-    def _build_GoTo_tab(self):
+    def _build_GoTo_tab(self) -> QWidget:
         w = QWidget()
 
         form = QFormLayout(w)
@@ -302,7 +343,7 @@ class JogPage(QWidget):
         return w
 
     # --- LIMITES JOINTS ---
-    def _build_joint_limits_box(self):
+    def _build_joint_limits_box(self) -> QGroupBox:
         box = QGroupBox("Angles des joints vs limites")
         grid = QGridLayout(box)
         self.joint_limit_bars = []
@@ -324,7 +365,7 @@ class JogPage(QWidget):
 
     # --- ORIENTATION TCP ---
 
-    def _build_tcp_angles_box(self):
+    def _build_tcp_angles_box(self) -> QGroupBox:
 
         box = QGroupBox("Orientation TCP — Rx, Ry, Rz (°)")
         box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -356,17 +397,17 @@ class JogPage(QWidget):
 
         return box
 
-    def _on_tare_angles_clicked(self):
+    def _on_tare_angles_clicked(self) -> None:
         if self.current_pose is None:
             return
         self.tcp_reference_matrix = rotvec_to_matrix(np.array(self.current_pose[3:6]))
         self._update_tcp_angle_display()
 
-    def _on_reset_angles_tare_clicked(self):
+    def _on_reset_angles_tare_clicked(self) -> None:
         self.tcp_reference_matrix = np.eye(3)
         self._update_tcp_angle_display()
 
-    def _update_tcp_angle_display(self):
+    def _update_tcp_angle_display(self) -> None:
         if self.current_pose is None:
             return
         current_R = rotvec_to_matrix(np.array(self.current_pose[3:6]))
@@ -380,33 +421,33 @@ class JogPage(QWidget):
 
     # --- COMMANDES JOG ---
 
-    def _on_jog_pressed(self, kind, axis_index, direction):
+    def _on_jog_pressed(self, kind: str, axis_index: int, direction: int) -> None:
         if self.control_mode == "position":
             self._start_hold((kind, axis_index, direction))
         else:
             self._start_velocity(kind, axis_index, direction)
 
-    def _on_jog_released(self):
+    def _on_jog_released(self) -> None:
         if self.control_mode == "position":
             self._stop_hold()
         else:
             self._stop_velocity()
 
-    def _on_mode_combo_changed(self, index):
+    def _on_mode_combo_changed(self, index: int) -> None:
         self._stop_hold()
         self._stop_velocity()
         self.control_mode = self.mode_combo.itemData(index)
 
-    def _start_hold(self, action):
+    def _start_hold(self, action: tuple[str, int, int]) -> None:
         self._pending_hold_action = action
         self._on_hold_tick()
         self.hold_timer.start()
 
-    def _stop_hold(self):
+    def _stop_hold(self) -> None:
         self.hold_timer.stop()
         self._pending_hold_action = None
 
-    def _on_hold_tick(self):
+    def _on_hold_tick(self) -> None:
         if self.busy or self._pending_hold_action is None:
             return
         kind, axis_index, direction = self._pending_hold_action
@@ -417,7 +458,7 @@ class JogPage(QWidget):
 
     # --- JOG TCP POSITION ---
 
-    def _emit_tcp_jog(self, axis_index, direction):
+    def _emit_tcp_jog(self, axis_index: int, direction: int) -> None:
 
         if self.current_pose is None:
             return
@@ -451,7 +492,7 @@ class JogPage(QWidget):
 
     # -- JOG JOINT ---
 
-    def _emit_joint_jog(self, joint_index, direction):
+    def _emit_joint_jog(self, joint_index: int, direction: int) -> None:
         if self.current_joints is None:
             return
         target = list(self.current_joints)
@@ -462,20 +503,20 @@ class JogPage(QWidget):
 
     # --- JOG TCP VITESSE ---
 
-    def _start_velocity(self, kind, axis_index, direction):
+    def _start_velocity(self, kind: str, axis_index: int, direction: int) -> None:
         self._active_velocity = (kind, axis_index, direction)
         if kind == "tcp":
             self._emit_tcp_velocity(axis_index, direction)
         else:
             self._emit_joint_velocity(axis_index, direction)
 
-    def _stop_velocity(self):
+    def _stop_velocity(self) -> None:
         if self._active_velocity is None:
             return
         self._active_velocity = None
         self.action_requested.emit(("speedStop", None, None, None))
 
-    def _emit_tcp_velocity(self, axis_index, direction):
+    def _emit_tcp_velocity(self, axis_index: int, direction: int) -> None:
         if self.current_pose is None:
             return
         R = rotvec_to_matrix(np.array(self.current_pose[3:]))
@@ -493,12 +534,12 @@ class JogPage(QWidget):
             ("speedL", [float(x) for x in v], ACCELERATION, None)
         )
 
-    def _emit_joint_velocity(self, joint_index, direction):
+    def _emit_joint_velocity(self, joint_index: int, direction: int) -> None:
         v = [0.0] * 6
         v[joint_index] = direction * self.joint_speed_rad_s
         self.action_requested.emit(("speedJ", v, ACCELERATION, None))
 
-    def _emit_GoTo_command(self):
+    def _emit_GoTo_command(self) -> None:
         pose = [
             self.spin_boxes[axis].value() for axis in ["X", "Y", "Z", "RX", "RY", "RZ"]
         ]
@@ -508,30 +549,30 @@ class JogPage(QWidget):
         )
         # self.request_ik.emit(pose)
 
-    def fill_from_pose(self, pose):
+    def fill_from_pose(self, pose: Iterable[float]) -> None:
         for axis, value in zip(["X", "Y", "Z", "RX", "RY", "RZ"], pose):
             self.spin_boxes[axis].setValue(value)
 
-    def set_busy(self, busy):
+    def set_busy(self, busy: bool) -> None:
         self.busy = busy
 
-    def _on_linear_speed_changed(self, value):
+    def _on_linear_speed_changed(self, value: int) -> None:
         self.linear_speed_m_s = value / 1000
         self.linear_speed_label.setText(f"{value} mm/s")
 
-    def _on_joint_speed_changed(self, value):
+    def _on_joint_speed_changed(self, value: int) -> None:
         self.joint_speed_rad_s = float(np.radians(value))
         self.joint_speed_label.setText(f"{value} °/s")
 
-    def _on_frame_combo_changed(self, index):
+    def _on_frame_combo_changed(self, index: int) -> None:
         self.jog_frame = self.frame_combo.itemData(index)
 
-    def _on_home_clicked(self):
+    def _on_home_clicked(self) -> None:
         self.action_requested.emit(
             ("moveJ", list(HOME_JOINTS), self.joint_speed_rad_s, ACCELERATION)
         )
 
-    def _on_freehand_toggled(self, checked):
+    def _on_freehand_toggled(self, checked: bool) -> None:
         self.freehand_active = checked
         self.freehand_btn.setText(
             "Désactiver le mode freehand" if checked else "Activer le mode freehand"
@@ -539,14 +580,16 @@ class JogPage(QWidget):
         self.freehand_toggled.emit(checked)
         self._set_jog_buttons_enabled(not checked)
 
-    def _on_tcp_combo_changed(self, index):
+    def _on_tcp_combo_changed(self, index: int) -> None:
         pose = self.tcp_combo.itemData(index)
         if pose is not None:
             self.tcp_selected.emit(pose)
 
     # --- MISE À JOUR ÉTAT ROBOT ---
 
-    def refresh_tcp_list(self, tcp_list):
+    def refresh_tcp_list(
+        self, tcp_list: Iterable[tuple[str, Sequence[float] | np.ndarray]]
+    ) -> None:
         name = self.tcp_combo.currentText()
         self.tcp_combo.blockSignals(True)
         self.tcp_combo.clear()
@@ -559,7 +602,7 @@ class JogPage(QWidget):
             self.tcp_combo.setCurrentIndex(index)
         self.tcp_combo.blockSignals(False)
 
-    def update_state(self, pose, joints):
+    def update_state(self, pose: Sequence[float], joints: Sequence[float]) -> None:
         self.current_pose = list(pose)
         self.current_joints = list(joints)
         positions = ur5_joint_positions(joints)
@@ -572,11 +615,11 @@ class JogPage(QWidget):
         self._update_position(pose)
         self._update_tcp_angle_display()
 
-    def _update_position(self, pose):
+    def _update_position(self, pose: Iterable[float]) -> None:
         for ch, value in zip(self.CHANNELS, pose):
             self.reading_labels[ch].setText(f"{value:.3f}")
 
-    def _update_joint_limits(self, joints):
+    def _update_joint_limits(self, joints: Iterable[float]) -> None:
         for i, angle in enumerate(joints):
             lo, hi = JOINT_LIMITS_RAD[i]
             span = hi - lo
@@ -595,7 +638,7 @@ class JogPage(QWidget):
 
     # --- ACTIVATION CONTROLES ---
 
-    def set_controls_enabled(self, enabled):
+    def set_controls_enabled(self, enabled: bool) -> None:
         self.home_btn.setEnabled(enabled)
         self.freehand_btn.setEnabled(enabled)
         self.tcp_combo.setEnabled(enabled)
@@ -604,7 +647,7 @@ class JogPage(QWidget):
         self.reset_angles_tare_btn.setEnabled(enabled)
         self._set_jog_buttons_enabled(enabled)
 
-    def _set_jog_buttons_enabled(self, enabled):
+    def _set_jog_buttons_enabled(self, enabled: bool) -> None:
         for button in (
             self.tcp_jog_buttons + self.joint_jog_buttons + self.tcp_goto_buttons
         ):

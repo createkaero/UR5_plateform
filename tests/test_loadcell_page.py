@@ -4,9 +4,13 @@ La page reçoit des lots d'échantillons (tous ceux arrivés depuis le dernier
 tick d'affichage) et non plus une lecture par tick.
 """
 
+from PyQt6.QtGui import QPen
+from collections.abc import Iterator
+from collections.abc import Sequence
 from numpy.testing import assert_allclose
 from test_loadcell_processing import legacy_low_pass
 from test_loadcell_processing import reference_block_mean
+from ur5_plateform.ui.loadcell_page import LoadcellPage
 import math
 import numpy as np
 import pytest
@@ -16,15 +20,15 @@ RATE_HZ = 1000
 
 
 @pytest.fixture
-def page(qapp):
-    from ur5_plateform.ui.loadcell_page import LoadcellPage
-
+def page(qapp) -> Iterator[LoadcellPage]:
     p = LoadcellPage()
     yield p
     p.deleteLater()
 
 
-def batches(rng, n_batches, sizes=(37, 41, 1, 40, 52)):
+def batches(
+    rng: np.random.Generator, n_batches: int, sizes: Sequence[int] = (37, 41, 1, 40, 52)
+) -> list[tuple[np.ndarray, np.ndarray]]:
     """Flux à 1 kHz découpé en lots de tailles variées, temps capteur continu."""
     out, k = [], 0
     for i in range(n_batches):
@@ -35,13 +39,18 @@ def batches(rng, n_batches, sizes=(37, 41, 1, 40, 52)):
     return out
 
 
-def curve_data(page, channel):
+def curve_data(page: LoadcellPage, channel: str) -> tuple[np.ndarray, np.ndarray]:
     x, y = page.curves[channel].xData, page.curves[channel].yData
-    return (np.array([]), np.array([])) if x is None else (x, y)
+    if x is None:
+        return np.array([]), np.array([])
+    assert y is not None  # xData et yData sont posés ensemble
+    return x, y
 
 
 @pytest.mark.parametrize("filter_enabled", [True, False])
-def test_every_sample_is_filtered_at_sensor_rate_and_plotted(page, rng, filter_enabled):
+def test_every_sample_is_filtered_at_sensor_rate_and_plotted(
+    page, rng, filter_enabled
+) -> None:
     page.filter_checkbox.setChecked(filter_enabled)
     data = batches(rng, 30)
 
@@ -51,7 +60,7 @@ def test_every_sample_is_filtered_at_sensor_rate_and_plotted(page, rng, filter_e
     t_all = np.concatenate([t for t, _ in data])
     w_all = np.vstack([w for _, w in data])
     if filter_enabled:  # comme l'ancien filtre, mais à chaque échantillon à 1 kHz
-        state = {c: None for c in CHANNELS}
+        state: dict[str, float | None] = {c: None for c in CHANNELS}
         w_all = np.array([legacy_low_pass(state, row, RATE_HZ) for row in w_all])
     assert [page.reading_labels[c].text() for c in CHANNELS] == [
         f"{v:.3f}" for v in w_all[-1]
@@ -68,7 +77,7 @@ def test_every_sample_is_filtered_at_sensor_rate_and_plotted(page, rng, filter_e
         assert_allclose(y, w_all[:, i], rtol=1e-12, atol=1e-12)
 
 
-def test_plot_keeps_last_ten_seconds_on_a_fixed_axis(page):
+def test_plot_keeps_last_ten_seconds_on_a_fixed_axis(page) -> None:
     """Temps relatif au dernier échantillon, axe x fixe de -10 à 0 s : il ne
     défile pas, donc pyqtgraph ne le reconstruit pas à chaque tick."""
     n = 12_345
@@ -87,7 +96,7 @@ def test_plot_keeps_last_ten_seconds_on_a_fixed_axis(page):
     assert view.autoRangeEnabled()[1]  # y suit toujours les données
 
 
-def test_labels_update_without_redrawing_the_plot(page, rng):
+def test_labels_update_without_redrawing_the_plot(page, rng) -> None:
     (t, w), (t2, w2) = batches(rng, 2)
     page.filter_checkbox.setChecked(False)
     page.update_samples(t, w)
@@ -99,15 +108,17 @@ def test_labels_update_without_redrawing_the_plot(page, rng):
     assert page.history.count == len(t) + len(t2)
 
 
-def drawn_style(page):
+def drawn_style(page: LoadcellPage) -> set[tuple[float, bool]]:
     """(largeur du trait, anticrénelage) réellement passés aux courbes tracées."""
-    return {
-        (c.curve.opts["pen"].widthF(), c.curve.opts["antialias"])
-        for c in page.curves.values()
-    }
+    style = set()
+    for c in page.curves.values():
+        pen = c.curve.opts["pen"]
+        assert isinstance(pen, QPen)  # pyqtgraph y garde le QPen de mkPen()
+        style.add((pen.widthF(), c.curve.opts["antialias"]))
+    return style
 
 
-def test_curve_style_follows_filter(page):
+def test_curve_style_follows_filter(page) -> None:
     """Budget de 40 ms pour 6 courbes : 2 px sans anticrénelage pour les 500
     moyennes (filtre actif), 1 px anticrénelé pour les 10 000 points sinon
     (un trait de 2 px y coûtait 60 à 150 ms)."""
@@ -128,7 +139,7 @@ def test_curve_style_follows_filter(page):
     ]
 
 
-def test_filtered_window_plots_500_stable_means(page):
+def test_filtered_window_plots_500_stable_means(page) -> None:
     """Fenêtre pleine : ~500 points, et les moyennes déjà tracées ne bougent
     pas quand la fenêtre défile (blocs alignés sur l'indice absolu)."""
     n = 12_345
@@ -148,7 +159,9 @@ def test_filtered_window_plots_500_stable_means(page):
     assert_allclose(y1[np.isin(x1, common)], y0[np.isin(x0, common)], rtol=0, atol=0)
 
 
-def test_full_window_draws_about_two_points_per_pixel_and_keeps_peaks(page, qapp):
+def test_full_window_draws_about_two_points_per_pixel_and_keeps_peaks(
+    page, qapp
+) -> None:
     """Le sous-échantillonnage doit réellement réduire les 10 000 points (le
     réglage par défaut de pyqtgraph n'en retirait aucun), sans perdre de pics."""
     page.resize(1600, 900)
@@ -173,7 +186,7 @@ def test_full_window_draws_about_two_points_per_pixel_and_keeps_peaks(page, qapp
     page.hide()
 
 
-def test_hidden_page_updates_history_but_does_not_draw(page, rng):
+def test_hidden_page_updates_history_but_does_not_draw(page, rng) -> None:
     page.filter_checkbox.setChecked(False)  # un point par échantillon
     (t, w), (t2, w2) = batches(rng, 2)
 
@@ -187,7 +200,7 @@ def test_hidden_page_updates_history_but_does_not_draw(page, rng):
     assert len(curve_data(page, "Fx")[0]) == len(t) + len(t2)
 
 
-def test_display_filter_cutoff_matches_its_setting(page):
+def test_display_filter_cutoff_matches_its_setting(page) -> None:
     """Bogue 6 corrigé : la coupure ne dépend plus de la cadence d'affichage.
 
     Réponse à un échelon d'un 1er ordre : 1 - exp(-1) après tau = 1 / (2 pi fc).
@@ -203,7 +216,7 @@ def test_display_filter_cutoff_matches_its_setting(page):
     )
 
 
-def test_toggling_filter_resets_its_state(page):
+def test_toggling_filter_resets_its_state(page) -> None:
     page.update_samples(np.array([0.0]), np.zeros((1, 6)))
     page.filter_checkbox.setChecked(False)
     page.filter_checkbox.setChecked(True)
@@ -213,7 +226,7 @@ def test_toggling_filter_resets_its_state(page):
     assert page.reading_labels["Fx"].text() == "10.000"
 
 
-def test_clear_history_on_reconnect(page, rng):
+def test_clear_history_on_reconnect(page, rng) -> None:
     ((t, w),) = batches(rng, 1)
     page.update_samples(t, w)
 
@@ -225,6 +238,6 @@ def test_clear_history_on_reconnect(page, rng):
     assert len(curve_data(page, "Fx")[0]) == 1
 
 
-def test_hidden_channel_hides_curve(page):
+def test_hidden_channel_hides_curve(page) -> None:
     page.channel_checkboxes["Mz"].setChecked(False)
     assert not page.curves["Mz"].isVisible()

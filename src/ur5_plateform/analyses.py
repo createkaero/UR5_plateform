@@ -35,13 +35,15 @@ ROBOT_COLUMNS = (
 )
 
 
-def low_pass_filter(data, cutoff=CUTOFF_HZ, fs=FS_LOADCELL):
+def low_pass_filter(
+    data: np.ndarray, cutoff: float = CUTOFF_HZ, fs: float = FS_LOADCELL
+) -> np.ndarray:
     """Butterworth d'ordre 3, appliqué dans les deux sens (pas de déphasage)."""
     sos = butter(3, cutoff, btype="low", fs=fs, output="sos")
     return sosfiltfilt(sos, data, axis=0)
 
 
-def _nettoyer_colonnes(colonnes):
+def _nettoyer_colonnes(colonnes: pd.Index) -> pd.Index:
     return (
         colonnes.str.replace("**", "", regex=False)
         .str.replace("&#x5A;", "Z", regex=False)
@@ -49,7 +51,7 @@ def _nettoyer_colonnes(colonnes):
     )
 
 
-def _temps_depuis_timestamp(df):
+def _temps_depuis_timestamp(df: pd.DataFrame) -> np.ndarray:
     timestamp = pd.to_numeric(df["timestamp"], errors="raise")
     temps = (timestamp.to_numpy(dtype=np.float64) - float(timestamp.iloc[0])) * 1e-9
     if not np.all(np.isfinite(temps)) or not np.all(np.diff(temps) > 0):
@@ -59,7 +61,7 @@ def _temps_depuis_timestamp(df):
     return temps
 
 
-def _lignes_robot(df, temps):
+def _lignes_robot(df: pd.DataFrame, temps: np.ndarray) -> np.ndarray:
     """Indices des lignes où les données du robot changent (mise à jour robot)."""
     robot_data = df[ROBOT_COLUMNS].to_numpy(dtype=np.float64)
     changement = np.zeros(len(df), dtype=bool)
@@ -68,7 +70,7 @@ def _lignes_robot(df, temps):
     return np.flatnonzero(changement)
 
 
-def _enregistrer(fig, dossier, prefixe, nom):
+def _enregistrer(fig: Figure, dossier: Path, prefixe: str, nom: str) -> Path:
     chemin = Path(dossier) / f"{prefixe}_{nom}.png"
     fig.savefig(chemin, dpi=150)
     return chemin
@@ -96,7 +98,7 @@ _BASES = [
 ]
 
 
-def _bloc_regresseur(w, a):
+def _bloc_regresseur(w: np.ndarray, a: np.ndarray) -> np.ndarray:
     return np.column_stack([E @ a + np.cross(w, E @ w) for E in _BASES])
 
 
@@ -108,7 +110,7 @@ def analyse_inertie(
     S_REF: float,
     C_REF: float,
     B_REF: float,
-):
+) -> dict[str, np.ndarray]:
     sortie = Path(dossier_sortie)
     prefixe = Path(chemin_csv).stem
 
@@ -307,7 +309,7 @@ REG_CANDIDATS = ["1", "alpha", "beta"]  # ajouter "alpha2" pour une courbure en 
 COEFFS = ["CX", "CY", "CZ", "Cl", "Cm", "Cn"]
 
 
-def _base_vers_tcp(R_bt, v):
+def _base_vers_tcp(R_bt: np.ndarray, v: np.ndarray) -> np.ndarray:
     """v_tcp = R^T · v_base pour N vecteurs."""
     print(f"R_bt.shape = {R_bt.shape}  |  v.shape = {v.shape}")
     return np.einsum("nji,nj->ni", R_bt, v)
@@ -321,7 +323,7 @@ def analyse_aero(
     S_REF: float,
     C_REF: float,
     B_REF: float,
-):
+) -> dict[str, pd.DataFrame | np.ndarray]:
     sortie = Path(dossier_sortie)
     prefixe = Path(chemin_csv).stem
 
@@ -476,7 +478,7 @@ def analyse_aero(
         "\nAmplitude des angles sur les paliers (°) :",
         {k: round(v, 1) for k, v in spans.items()},
     )
-    print("Balayage principal :", max(spans, key=spans.get))
+    print("Balayage principal :", max(spans, key=lambda nom: spans[nom]))
     if len(P) >= 2:
         rv_rel = np.array(
             [Rotation.from_matrix(R_ref.T @ p["R"]).as_rotvec() for p in P]
@@ -574,7 +576,7 @@ def analyse_loadcell(
     S_REF: float,
     C_REF: float,
     B_REF: float,
-):
+) -> dict[str, np.ndarray]:
     sortie = Path(dossier_sortie)
     prefixe = Path(chemin_csv).stem
 

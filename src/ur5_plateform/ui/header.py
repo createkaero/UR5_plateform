@@ -1,18 +1,23 @@
 """Bandeau d'état de la connexion."""
 
-from PyQt6.QtCore import pyqtSignal
+from ..qt_signal import Signal
 from PyQt6.QtWidgets import QFrame
 from PyQt6.QtWidgets import QHBoxLayout
 from PyQt6.QtWidgets import QLabel
 from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QWidget
 
 # --- HEADER ---
 
 
 class HeaderBar(QFrame):
-    reconnect_requested = pyqtSignal()
+    reconnect_requested = Signal()
 
-    def __init__(self, parent=None):
+    title_label: QLabel
+    status_label: QLabel
+    reconnect_btn: QPushButton
+
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setStyleSheet("background-color:#263238;")
 
@@ -36,10 +41,10 @@ class HeaderBar(QFrame):
 
         layout.addWidget(self.reconnect_btn)
 
-    def set_title(self, title):
+    def set_title(self, title: str) -> None:
         self.title_label.setText(title)
 
-    def set_connected(self, connected, robot_ip=""):
+    def set_connected(self, connected: bool, robot_ip: str = "") -> None:
         if connected:
             self.status_label.setText(f"● Connected ({robot_ip})")
             self.status_label.setStyleSheet("color:#66bb6a;font-weight:bold;")
@@ -49,7 +54,7 @@ class HeaderBar(QFrame):
             self.status_label.setText("● Disconnected")
             self.status_label.setStyleSheet("color:#ef5350;font-weight:bold;")
 
-    def set_connection_lost(self, robot_ip=""):
+    def set_connection_lost(self, robot_ip: str = "") -> None:
         self.status_label.setText("● Connexion lost")
         self.status_label.setStyleSheet("color:#ffa726;font-weight:bold;")
         self.reconnect_btn.setVisible(True)

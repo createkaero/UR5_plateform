@@ -1,15 +1,20 @@
 """Estimation des biais, de la gravité et du centre de masse."""
 
+from collections.abc import Sequence
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 
 
-def skew(v):
+def skew(v: Sequence[float] | np.ndarray) -> np.ndarray:
     return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
 
 
 # --- MAIN ---
-def estimer_biais_et_gravite(lectures, rotvecs, R_lc_to_tcp):
+def estimer_biais_et_gravite(
+    lectures: Sequence[Sequence[float] | np.ndarray],
+    rotvecs: Sequence[Sequence[float] | np.ndarray],
+    R_lc_to_tcp: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     lectures    : liste de [Fx, Fy, Fz, Mx, My, Mz] statiques (repère loadcell)
     rotvecs     : liste de pose[3:6] correspondantes

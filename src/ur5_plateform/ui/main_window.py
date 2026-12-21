@@ -1,19 +1,24 @@
 """Fenêtre principale : relie les pages et les threads."""
 
 from .. import config
+from ..compensation import CalibrationResult
+from ..compensation import CalibrationSettings
 from ..compensation import CompensationConfig
 from ..config import DECCELERATION
 from ..config import JOINT_LIMITS_RAD
 from ..loadcell import LoadcellWorker
 from ..loadcell_processing import CsvRecorder
+from ..loadcell_processing import WrenchState
 from ..loadcell_processing import drain
 from ..robot_state import IDLE_STATE
+from ..robot_state import RobotState
 from ..robot_workers import ActionWorker
 from ..robot_workers import ConnectWorker
 from ..robot_workers import RTDEReceiveWorker
 from ..sequences import AeroMesure
 from ..sequences import InertiaMesure
 from ..sequences import LoadcellTare
+from ..sequences import RobotSequence
 from .analyse_page import PageAnalyse
 from .calibration_dialog import CalibrationParametersDialog
 from .connection_page import ConnectionPage
@@ -23,6 +28,7 @@ from .loadcell_page import LoadcellPage
 from .teach_tcp_page import TeachTCPPage
 from .trajectory_page import SuiviTrajectoire
 from PyQt6.QtCore import QTimer
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QHBoxLayout
 from PyQt6.QtWidgets import QInputDialog
 from PyQt6.QtWidgets import QMainWindow
@@ -32,8 +38,11 @@ from PyQt6.QtWidgets import QStackedWidget
 from PyQt6.QtWidgets import QStatusBar
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
+from collections.abc import Generator
+from collections.abc import Sequence
 from contextlib import contextmanager
 from scipy.spatial.transform import Rotation as R
+from typing import Any
 import dataclasses
 import numpy as np
 import threading
@@ -41,6 +50,10 @@ import threading
 
 class RobotBusy(Exception):
     """rtde_lock pris trop longtemps par un autre thread (commande en cours)."""
+
+
+class RobotNotConnected(RobotBusy):
+    """Plus d'interface de contrôle (déconnecté) : la commande est refusée."""
 
 
 # --- FENÊTRE PRINCIPALE ---
@@ -52,7 +65,44 @@ class MainWindow(QMainWindow):
     # sur le PC du labo. Valeurs affichées et état du robot restent à 25 Hz.
     PLOT_EVERY_N_TICKS = 2
 
-    def __init__(self):
+    _ui_ticks: int
+    # RTDEControlInterface (ur_rtde, sans stubs), None hors connexion
+    rtde_c: Any | None
+    robot_ip: str
+    connect_worker: ConnectWorker | None
+    receive_worker: RTDEReceiveWorker | None
+    action_worker: ActionWorker | None
+    # (nom, pose TCP) : liste venue de TeachTCPPage, ndarray pour le centre de masse
+    tcp_list: list[tuple[str, Sequence[float] | np.ndarray]]
+    connection_lost: bool
+    _sequences_watched: set[RobotSequence]
+    health_timer: QTimer
+    rtde_lock: threading.Lock
+    loadcell_worker: LoadcellWorker | None
+    recording: bool
+    compensation: CompensationConfig
+    calibration_a_vide_faite: bool
+    r_cg_tcp: np.ndarray  # (3,), repère TCP
+    header: HeaderBar
+    nav_buttons: dict[str, QPushButton]
+    stack: QStackedWidget
+    connection_page: ConnectionPage
+    jog_page: JogPage
+    loadcell_page: LoadcellPage
+    teach_page: TeachTCPPage
+    suivi_trajectoire: SuiviTrajectoire
+    Analyse: PageAnalyse
+    status_bar: QStatusBar
+    ui_timer: QTimer
+    # Séquences : créées à la première demande
+    calib: LoadcellTare
+    vitesse_cible: float
+    acceleration_cible: float
+    inertia: InertiaMesure
+    type: int  # axe de la mesure aéro : 1 tangage, 2 roulis, 3 lacet
+    aero: AeroMesure
+
+    def __init__(self) -> None:
         super().__init__()
         self._ui_ticks = 0
         self.setWindowTitle("Contrôle UR5")
@@ -139,7 +189,8 @@ class MainWindow(QMainWindow):
         ]:
             self.stack.addWidget(page)
         root.addWidget(self.stack)
-        self.setStatusBar(QStatusBar())
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
 
         # --- RAFRAÎCHISSEMENT DE L'AFFICHAGE ---
         # Un seul timer pour tout l'affichage (robot et loadcell) : son coût
@@ -157,7 +208,6 @@ class MainWindow(QMainWindow):
         self.jog_page.tcp_selected.connect(self._on_tcp_selected)
         self.jog_page.capture_requested.connect(self._on_capture_requested)
         self.teach_page.tcp_added.connect(self._on_tcp_added)
-        self.teach_page.capture_requested.connect(self._on_capture_requested)
         self.loadcell_page.connect_requested.connect(
             self._on_loadcell_connect_requested
         )
@@ -179,7 +229,7 @@ class MainWindow(QMainWindow):
 
     # --- NAVIGATION ---
 
-    def _go_to_page(self, name):
+    def _go_to_page(self, name: str) -> None:
         indexes = {
             "Connexion": 0,
             "Jog": 1,
@@ -193,7 +243,7 @@ class MainWindow(QMainWindow):
 
     # --- CONNEXION ROBOT ---
 
-    def _on_connect_requested(self, ip):
+    def _on_connect_requested(self, ip: str) -> None:
         self.robot_ip = ip
         self.connection_page.set_connecting(True)
         self.connection_page.set_status(f"Connexion à {ip}...")
@@ -210,7 +260,7 @@ class MainWindow(QMainWindow):
         self.connect_worker.connection_lost.connect(self._on_connection_lost)
         self.connect_worker.start()
 
-    def _on_connected_ok(self, rtde_c):
+    def _on_connected_ok(self, rtde_c: Any) -> None:
         self.rtde_c = rtde_c
         self.header.set_connected(True, self.robot_ip)
         self.connection_page.set_connecting(False)
@@ -232,13 +282,13 @@ class MainWindow(QMainWindow):
         self.health_timer.start()
         self._go_to_page("Jog")
 
-    def _robot_state(self):
+    def _robot_state(self) -> RobotState:
         """Dernier état publié par le thread de réception (zéros avant les données)."""
         worker = self.receive_worker
         latest = worker.latest if worker is not None else None
         return latest if latest is not None else IDLE_STATE
 
-    def _on_ui_tick(self):
+    def _on_ui_tick(self) -> None:
         state = self._robot_state()
         if self.stack.currentWidget() == self.jog_page:
             self.jog_page.update_state(state.pose, state.joints)
@@ -255,7 +305,7 @@ class MainWindow(QMainWindow):
                 plot=self._ui_ticks % self.PLOT_EVERY_N_TICKS == 0,
             )
 
-    def _on_connection_failed(self, message):
+    def _on_connection_failed(self, message: str) -> None:
         self.connection_page.set_connecting(False)
         self.connection_page.set_status("Échec de connexion.")
         if self.connection_lost:
@@ -264,12 +314,12 @@ class MainWindow(QMainWindow):
             self.header.set_connected(False)
         QMessageBox.critical(self, "Connexion", message)
 
-    def _on_connection_lost(self, message=""):
+    def _on_connection_lost(self, message: str = "") -> None:
         self._handle_connection_lost(message)
 
     # --- LOAD CELL ---
 
-    def _on_loadcell_connect_requested(self, host, port):
+    def _on_loadcell_connect_requested(self, host: str, port: int) -> None:
         if not host or not port:
             QMessageBox.warning(self, "Loadcell", "Host et port requis.")
             return
@@ -289,7 +339,7 @@ class MainWindow(QMainWindow):
 
         self.loadcell_worker.start()
 
-    def _latest_wrench_state(self):
+    def _latest_wrench_state(self) -> WrenchState | None:
         """Dernier WrenchState publié par le thread loadcell, None sans données.
 
         Aussi la source wrench_state de la calibration, appelée depuis son
@@ -298,25 +348,27 @@ class MainWindow(QMainWindow):
         worker = self.loadcell_worker
         return worker.latest if worker is not None else None
 
-    def _update_compensation(self, **changes):
+    def _update_compensation(self, **changes: Any) -> None:
         """Remplace la configuration de compensation en bloc, ici et dans le worker."""
         self.compensation = dataclasses.replace(self.compensation, **changes)
         if self.loadcell_worker is not None:
             self.loadcell_worker.compensation = self.compensation
 
-    def _on_loadcell_connected_ok(self):
+    def _on_loadcell_connected_ok(self) -> None:
         self.loadcell_page.set_connected(True)
-        self.statusBar().showMessage("Loadcell connectée")
+        self.status_bar.showMessage("Loadcell connectée")
 
-    def _on_loadcell_connection_failed(self, message):
+    def _on_loadcell_connection_failed(self, message: str) -> None:
         self._stop_recording_ui()  # le worker a déjà fermé le fichier
         self.loadcell_page.set_connecting(False)
         self.loadcell_page.set_connected(False)
-        self.statusBar().showMessage("Loadcell déconnectée")
+        self.status_bar.showMessage("Loadcell déconnectée")
         QMessageBox.warning(self, "Loadcell", message)
 
-    def _on_loadcell_calibrated(self):
-        r_2 = self.compensation.payload.r
+    def _on_loadcell_calibrated(self) -> None:
+        payload = self.compensation.payload
+        assert payload is not None  # appelée juste après la passe avec l'objet
+        r_2 = payload.r
         self._update_compensation(
             cog=np.asarray(r_2, float).copy()
         )  # repère loadcell, en m
@@ -337,15 +389,19 @@ class MainWindow(QMainWindow):
         self._on_tcp_selected(centre_masse_objet)
         # Ancienne « tare » : sa seule fonction était d'activer la compensation
         self._update_compensation(active=True)
-        self.statusBar().showMessage("Compensation de la loadcell activée")
+        self.status_bar.showMessage("Compensation de la loadcell activée")
 
-    def _on_loadcell_refresh_requested(self, STEP, START, STOP):
+    def _on_loadcell_refresh_requested(
+        self, STEP: float, START: int, STOP: int
+    ) -> None:
 
         config.AERO_STEP = STEP
         config.AERO_START = START
         config.AERO_STOP = STOP
 
-    def rotation_entre_tcp(self, tcp1, tcp2):
+    def rotation_entre_tcp(
+        self, tcp1: Sequence[float] | np.ndarray, tcp2: Sequence[float] | np.ndarray
+    ) -> np.ndarray:
 
         R1 = R.from_rotvec(tcp1)
         R2 = R.from_rotvec(tcp2)
@@ -356,7 +412,7 @@ class MainWindow(QMainWindow):
 
     # --- SÉQUENCES ---
 
-    def _latest_robot_state(self):
+    def _latest_robot_state(self) -> RobotState | None:
         """Source robot_state des séquences : dernier RobotState, None sans données.
 
         Appelée depuis le thread de la séquence : simples lectures d'attributs.
@@ -364,7 +420,9 @@ class MainWindow(QMainWindow):
         worker = self.receive_worker
         return worker.latest if worker is not None else None
 
-    def _start_sequence(self, seq, *, loadcell=False):
+    def _start_sequence(
+        self, seq: AeroMesure | InertiaMesure | LoadcellTare, *, loadcell: bool = False
+    ) -> bool:
         """Vérifie les préconditions puis démarre la séquence (False si refusée).
 
         Les séquences lisent l'état robot / loadcell elles-mêmes via les
@@ -392,10 +450,10 @@ class MainWindow(QMainWindow):
         seq.start()
         return True
 
-    def _on_sequence_failed(self, message):
+    def _on_sequence_failed(self, message: str) -> None:
         QMessageBox.warning(self, "Séquence", message)
 
-    def _on_calibration_requested(self):
+    def _on_calibration_requested(self) -> None:
         calib = getattr(self, "calib", None)
         if calib is not None and calib.isRunning():
             return
@@ -413,7 +471,7 @@ class MainWindow(QMainWindow):
         self.calib.Calibration_Data.connect(self._on_calibration_data)
         self._start_sequence(self.calib, loadcell=True)
 
-    def _on_calibration_parameters_requested(self):
+    def _on_calibration_parameters_requested(self) -> None:
         R_bt = R.from_rotvec(self._robot_state().pose[3:6]).as_matrix()
         dlg = CalibrationParametersDialog(
             self.compensation.settings,
@@ -424,10 +482,10 @@ class MainWindow(QMainWindow):
         dlg.settings_applied.connect(self._set_calib_settings)
         dlg.exec()
 
-    def _set_calib_settings(self, settings):
+    def _set_calib_settings(self, settings: CalibrationSettings) -> None:
         self._update_compensation(settings=settings)
 
-    def _on_inertia_requested(self):
+    def _on_inertia_requested(self) -> None:
         QMessageBox.warning(
             self, "LoadCell", "Démarrage de la séquence de mesure d'inertie"
         )
@@ -469,10 +527,10 @@ class MainWindow(QMainWindow):
         self.inertia.inertia_done.connect(self._on_inertia_done)
         self._start_sequence(self.inertia)
 
-    def _on_inertia_done(self):
+    def _on_inertia_done(self) -> None:
         QMessageBox.warning(self, "LoadCell", "Fin de la séquence de mesure d'inertie")
 
-    def _on_tangage_requested(self):
+    def _on_tangage_requested(self) -> None:
         QMessageBox.warning(
             self,
             "LoadCell",
@@ -490,7 +548,7 @@ class MainWindow(QMainWindow):
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
         self._start_sequence(self.aero)
 
-    def _on_roulis_requested(self):
+    def _on_roulis_requested(self) -> None:
         QMessageBox.warning(
             self,
             "LoadCell",
@@ -508,7 +566,7 @@ class MainWindow(QMainWindow):
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
         self._start_sequence(self.aero)
 
-    def _on_Yaw_requested(self):
+    def _on_Yaw_requested(self) -> None:
         QMessageBox.warning(
             self,
             "LoadCell",
@@ -526,14 +584,14 @@ class MainWindow(QMainWindow):
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
         self._start_sequence(self.aero)
 
-    def _Mesure_Aero_Done(self):
+    def _Mesure_Aero_Done(self) -> None:
         QMessageBox.warning(
             self,
             "LoadCell",
             "Fin de la mesure",
         )
 
-    def _on_calibration_data(self, result):
+    def _on_calibration_data(self, result: CalibrationResult) -> None:
         if not self.calibration_a_vide_faite:
             # Nouvelle calibration : la compensation précédente mélangerait
             # l'ancien objet et la nouvelle passe à vide ; elle reprend à la fin.
@@ -557,7 +615,7 @@ class MainWindow(QMainWindow):
             self._update_compensation(payload=result.model)
             self._on_loadcell_calibrated()
 
-    def _on_loadcell_record_toggled(self, enabled, path):
+    def _on_loadcell_record_toggled(self, enabled: bool, path: str) -> None:
         """Le fichier est ouvert ici (erreur affichée tout de suite), puis écrit
         et fermé par le thread loadcell."""
         worker = self.loadcell_worker
@@ -584,12 +642,12 @@ class MainWindow(QMainWindow):
                 worker.stop_recording()
             self.recording = False
 
-    def _stop_recording_ui(self):
+    def _stop_recording_ui(self) -> None:
         """Arrête l'enregistrement en cours en remettant la page dans son état."""
         if self.recording:
             self._reset_record_button()
 
-    def _reset_record_button(self):
+    def _reset_record_button(self) -> None:
         # setChecked n'émet pas clicked : la page doit aussi remettre son texte
         self.loadcell_page.record_btn.setChecked(False)
         self.loadcell_page._on_record_toggled(False)
@@ -602,22 +660,26 @@ class MainWindow(QMainWindow):
     RTDE_LOCK_TIMEOUT_S = 1.0
 
     @contextmanager
-    def _rtde_locked(self, timeout_s=None):
+    def _rtde_locked(self, timeout_s: float | None = None) -> Generator[Any]:
         """rtde_c sous rtde_lock (RTDEControlInterface n'est pas thread-safe),
         sans jamais figer l'interface plus de timeout_s (RTDE_LOCK_TIMEOUT_S par
-        défaut). Lève RobotBusy."""
+        défaut). Lève RobotBusy, ou RobotNotConnected sans interface."""
         if timeout_s is None:
             timeout_s = self.RTDE_LOCK_TIMEOUT_S
         if not self.rtde_lock.acquire(timeout=timeout_s):
             raise RobotBusy("Robot occupé par une autre commande : réessayez.")
         try:
-            yield self.rtde_c
+            # Relu sous le verrou : la déconnexion le remet à None
+            rtde_c = self.rtde_c
+            if rtde_c is None:
+                raise RobotNotConnected("Robot non connecté.")
+            yield rtde_c
         finally:
             self.rtde_lock.release()
 
     # --- SURVEILLANCE CONNEXION ---
 
-    def _check_connection_health(self):
+    def _check_connection_health(self) -> bool:
         if self.rtde_c is None:
             return True
         try:
@@ -635,7 +697,7 @@ class MainWindow(QMainWindow):
         return True
 
     @staticmethod
-    def _read_connection_health(rtde_c):
+    def _read_connection_health(rtde_c: Any) -> tuple[bool, bool]:
         # Dans le doute, la connexion est supposée bonne (comportement
         # d'origine) : seule une réponse explicite la déclare perdue.
         try:
@@ -653,7 +715,7 @@ class MainWindow(QMainWindow):
 
     # --- SÉCURITÉ JOINTS ---
 
-    def _check_velocity_safety(self, joints):
+    def _check_velocity_safety(self, joints: Sequence[float]) -> None:
         # N'est appelée nulle part : son appel était déjà commenté avant le
         # refactor du threading. À rebrancher sur le timer d'affichage si on
         # veut couper la vitesse près des butées articulaires.
@@ -675,12 +737,12 @@ class MainWindow(QMainWindow):
                     )
                     self.action_worker.start()
 
-                self.statusBar().showMessage(
+                self.status_bar.showMessage(
                     "Vitesse coupée automatiquement : limite de joint approchée"
                 )
                 break
 
-    def _handle_connection_lost(self, reason=""):
+    def _handle_connection_lost(self, reason: str = "") -> None:
         if self.connection_lost:  # évite les appels multiples (receive, health, action)
             return
         self.connection_lost = True
@@ -717,7 +779,7 @@ class MainWindow(QMainWindow):
             "Connexion perdue. Relance External Control sur le pendant, "
             "puis clique sur « Se connecter »."
         )
-        self.statusBar().showMessage("Connexion perdue — reconnexion requise")
+        self.status_bar.showMessage("Connexion perdue — reconnexion requise")
         self._go_to_page("Connexion")
         QMessageBox.warning(
             self,
@@ -726,7 +788,7 @@ class MainWindow(QMainWindow):
             "Tu dois te reconnecter pour continuer.",
         )
 
-    def _set_robot_ui_locked(self, locked):
+    def _set_robot_ui_locked(self, locked: bool) -> None:
         for name, btn in self.nav_buttons.items():
             if name != "Connexion":
                 btn.setEnabled(not locked)
@@ -737,13 +799,14 @@ class MainWindow(QMainWindow):
 
     # --- RECONNEXION ---
 
-    def _on_reconnect_requested(self):
+    def _on_reconnect_requested(self) -> None:
         if self.robot_ip:
             self._on_connect_requested(self.robot_ip)
 
     # --- COMMANDES ROBOT ---
 
-    def _on_action_requested(self, action):
+    def _on_action_requested(self, action: tuple[Any, ...]) -> None:
+        # (kind, cible ou vitesse, vitesse ou accel, accel ou None) selon kind
         rtde_c = self.rtde_c  # exécutée plus tard par ActionWorker, sous rtde_lock
         if rtde_c is None:
             return
@@ -778,7 +841,7 @@ class MainWindow(QMainWindow):
                 with self._rtde_locked() as rtde_c:
                     joints = rtde_c.getInverseKinematics(pose)
             except RobotBusy as e:
-                self.statusBar().showMessage(str(e))
+                self.status_bar.showMessage(str(e))
                 return
             if not joints:
                 QMessageBox.warning(
@@ -796,7 +859,7 @@ class MainWindow(QMainWindow):
             return
 
         self.jog_page.set_busy(True)
-        self.statusBar().showMessage("Déplacement en cours...")
+        self.status_bar.showMessage("Déplacement en cours...")
         self.action_worker = ActionWorker(
             fn,
             rtde_c,
@@ -809,7 +872,7 @@ class MainWindow(QMainWindow):
 
     # --- VÉRIFICATIONS SÉCURITÉ ---
 
-    def _check_pose_safe(self, pose):
+    def _check_pose_safe(self, pose: Sequence[float]) -> bool:
         try:
             with self._rtde_locked() as rtde_c:
                 safe = rtde_c.isPoseWithinSafetyLimits(pose)
@@ -818,10 +881,10 @@ class MainWindow(QMainWindow):
             safe = False  # dans le doute, on ne bouge pas
         if not safe:
             self.jog_page.set_busy(False)
-            self.statusBar().showMessage("Mouvement refusé : pose non sécuritaire")
+            self.status_bar.showMessage("Mouvement refusé : pose non sécuritaire")
         return safe
 
-    def _check_joints_safe(self, joints):
+    def _check_joints_safe(self, joints: Sequence[float]) -> bool:
         try:
             with self._rtde_locked() as rtde_c:
                 safe = rtde_c.isJointsWithinSafetyLimits(joints)
@@ -830,24 +893,24 @@ class MainWindow(QMainWindow):
             safe = False
         if not safe:
             self.jog_page.set_busy(False)
-            self.statusBar().showMessage("Mouvement refusé : joints non sécuritaires")
+            self.status_bar.showMessage("Mouvement refusé : joints non sécuritaires")
         return safe
 
     # --- FIN COMMANDE ROBOT ---
 
-    def _on_action_finished(self):
+    def _on_action_finished(self) -> None:
         self.jog_page.set_busy(False)
-        self.statusBar().showMessage("Connecté")
+        self.status_bar.showMessage("Connecté")
 
-    def _on_action_failed(self, message):
+    def _on_action_failed(self, message: str) -> None:
         self.jog_page.set_busy(False)
-        self.statusBar().showMessage("Erreur de déplacement")
+        self.status_bar.showMessage("Erreur de déplacement")
         QMessageBox.warning(self, "Déplacement", message)
         self._handle_connection_lost()
 
     # --- FREEHAND ---
 
-    def _on_freehand_toggled(self, enabled):
+    def _on_freehand_toggled(self, enabled: bool) -> None:
         if self.rtde_c is None:
             return
 
@@ -857,7 +920,7 @@ class MainWindow(QMainWindow):
                     rtde_c.teachMode()
                 else:
                     rtde_c.endTeachMode()
-            self.statusBar().showMessage(
+            self.status_bar.showMessage(
                 "Mode freehand activé" if enabled else "Connecté"
             )
 
@@ -866,7 +929,7 @@ class MainWindow(QMainWindow):
 
     # --- TCP ---
 
-    def _on_tcp_selected(self, pose):
+    def _on_tcp_selected(self, pose: Sequence[float] | np.ndarray) -> None:
         if self.rtde_c is None:
             return
 
@@ -877,26 +940,23 @@ class MainWindow(QMainWindow):
         except Exception as e:  # noqa: BLE001 - slot Qt : une exception qui en sort ferme l'application
             QMessageBox.warning(self, "TCP", f"Impossible d'appliquer ce TCP : {e}")
 
-    def _on_tcp_added(self, name, pose):
+    def _on_tcp_added(self, name: str, pose: Sequence[float] | np.ndarray) -> None:
         self.tcp_list.append((name, pose))
 
         self.jog_page.refresh_tcp_list(self.tcp_list)
 
     # --- CAPTURE TCP ---
 
-    def _on_capture_requested(self):
+    def _on_capture_requested(self) -> None:
         pose = self.jog_page.current_pose
         if pose is None:
             QMessageBox.information(self, "Capture", "Connecte-toi d'abord au robot.")
             return
-        if self.stack.currentWidget() == self.jog_page:
-            self.jog_page.fill_from_pose(pose)
-        elif self.stack.currentWidget() == self.teach_page:
-            self.teach_page.fill_from_pose(pose)
+        self.jog_page.fill_from_pose(pose)
 
     # --- FERMETURE ---
 
-    def closeEvent(self, event):
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         self.health_timer.stop()
 
         if self.receive_worker and self.receive_worker.isRunning():
@@ -922,4 +982,5 @@ class MainWindow(QMainWindow):
         if self.loadcell_worker and self.loadcell_worker.isRunning():
             self.loadcell_worker.stop_polling()
 
+        assert event is not None  # Qt passe toujours l'événement
         event.accept()

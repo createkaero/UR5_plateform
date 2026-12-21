@@ -1,6 +1,6 @@
 # calibration_dialog.py
 from ..compensation import CalibrationSettings
-from PyQt6.QtCore import pyqtSignal
+from ..qt_signal import Signal
 from PyQt6.QtWidgets import QButtonGroup
 from PyQt6.QtWidgets import QDialog
 from PyQt6.QtWidgets import QDialogButtonBox
@@ -12,16 +12,35 @@ from PyQt6.QtWidgets import QLabel
 from PyQt6.QtWidgets import QPushButton
 from PyQt6.QtWidgets import QRadioButton
 from PyQt6.QtWidgets import QVBoxLayout
+from PyQt6.QtWidgets import QWidget
+from numpy.typing import ArrayLike
 import numpy as np
 
 
 class CalibrationParametersDialog(QDialog):
-    settings_applied = pyqtSignal(object)  # émet un CalibrationSettings
+    settings_applied = Signal(object)  # émet un CalibrationSettings
 
     LABELS = ("Fx", "Fy", "Fz", "Mx", "My", "Mz")
     UNITS = ("N", "N", "N", "N·m", "N·m", "N·m")
 
-    def __init__(self, settings, cog=None, R_base_from_lc=None, parent=None):
+    _settings: CalibrationSettings
+    _cog: np.ndarray | None  # (3,), repère loadcell
+    _R: np.ndarray  # (3, 3), loadcell -> base
+    offset_spins: list[QDoubleSpinBox]
+    cog_label: QLabel
+    rb_loadcell: QRadioButton
+    rb_cog: QRadioButton
+    rb_custom: QRadioButton
+    group: QButtonGroup
+    custom_spins: list[QDoubleSpinBox]
+
+    def __init__(
+        self,
+        settings: CalibrationSettings,
+        cog: ArrayLike | None = None,
+        R_base_from_lc: ArrayLike | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Paramètres de calibration - Loadcell")
         self.setModal(True)
@@ -45,15 +64,15 @@ class CalibrationParametersDialog(QDialog):
         )
         buttons.accepted.connect(self._on_ok)
         buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(
-            self._on_apply
-        )
+        apply_button = buttons.button(QDialogButtonBox.StandardButton.Apply)
+        assert apply_button is not None  # demandé dans les boutons ci-dessus
+        apply_button.clicked.connect(self._on_apply)
         root.addWidget(buttons)
 
         self._load_from_settings(settings)
 
     # ---------- construction de l'UI ----------
-    def _build_offsets_group(self):
+    def _build_offsets_group(self) -> QGroupBox:
         box = QGroupBox("Décalages manuels (ajoutés aux valeurs affichées)")
         grid = QGridLayout(box)
         self.offset_spins = []
@@ -72,7 +91,7 @@ class CalibrationParametersDialog(QDialog):
         grid.addWidget(reset, 3, 0, 1, 4)
         return box
 
-    def _build_cog_group(self):
+    def _build_cog_group(self) -> QGroupBox:
         box = QGroupBox(
             "Centre de masse identifié (axes de la base, X -> droite Y -> l'avant Z -> haut )"
         )
@@ -82,7 +101,7 @@ class CalibrationParametersDialog(QDialog):
         self._refresh_cog_label()
         return box
 
-    def _build_reference_group(self):
+    def _build_reference_group(self) -> QGroupBox:
         box = QGroupBox("Exprimer les forces et moments au point :")
         lay = QVBoxLayout(box)
 
@@ -114,20 +133,20 @@ class CalibrationParametersDialog(QDialog):
         return box
 
     # ---------- logique ----------
-    def _refresh_cog_label(self):
+    def _refresh_cog_label(self) -> None:
         if self._cog is None:
             self.cog_label.setText("Non identifié")
         else:
             x, y, z = self._R @ self._cog  # loadcell -> axes de la base
             self.cog_label.setText(f"x = {x:.5f} m    y = {y:.5f} m    z = {z:.5f} m")
 
-    def _update_enabled(self):
+    def _update_enabled(self) -> None:
         for s in self.custom_spins:
             s.setEnabled(self.rb_custom.isChecked())
         # le CoG n'est sélectionnable que s'il existe
         self.rb_cog.setEnabled(self._cog is not None)
 
-    def _load_from_settings(self, st: CalibrationSettings):
+    def _load_from_settings(self, st: CalibrationSettings) -> None:
         for spin, v in zip(self.offset_spins, st.offsets):
             spin.setValue(float(v))
         for spin, v in zip(self.custom_spins, st.custom_point):
@@ -151,9 +170,9 @@ class CalibrationParametersDialog(QDialog):
             custom_point=np.array([s.value() for s in self.custom_spins]),
         )
 
-    def _on_apply(self):
+    def _on_apply(self) -> None:
         self.settings_applied.emit(self.get_settings())
 
-    def _on_ok(self):
+    def _on_ok(self) -> None:
         self._on_apply()
         self.accept()

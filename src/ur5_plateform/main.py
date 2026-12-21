@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import QApplication
 import sys
 
 
-def main():
+def main() -> None:
     app = QApplication(sys.argv)
 
     window = MainWindow()

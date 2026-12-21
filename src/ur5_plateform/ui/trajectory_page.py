@@ -1,8 +1,8 @@
 """Page Trajectory."""
 
 from ..config import ACCELERATION
+from ..qt_signal import Signal
 from PyQt6.QtCore import Qt
-from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import QComboBox
 from PyQt6.QtWidgets import QFileDialog
@@ -15,16 +15,31 @@ from PyQt6.QtWidgets import QTableWidget
 from PyQt6.QtWidgets import QTableWidgetItem
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
+from collections.abc import Iterable
 import csv
 import numpy as np
 
 
 class SuiviTrajectoire(QWidget):
-    action_requested = pyqtSignal(tuple)
+    action_requested = Signal(tuple)
     index = 0
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    bouton_parcourir: QPushButton
+    bouton_demarrer: QPushButton
+    bouton_ajouter: QPushButton
+    bouton_enregistrer: QPushButton
+    label_fichier: QLabel
+    rate_combo: QComboBox
+    tableau_points: QTableWidget
+    speed: float  # rad/s
+    # Posés au premier update_state / premier chargement, pas dans __init__
+    current_pose: list[float]
+    current_joints: list[float]
+    points_charges: list[list[float]]
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
+        super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
         root = QVBoxLayout(self)
         box = QGroupBox("Suivi de trajectoire cartésienne")
         box.setMinimumWidth(650)
@@ -79,13 +94,15 @@ class SuiviTrajectoire(QWidget):
         self.tableau_points.setHorizontalHeaderLabels(
             ["X (m)", "Y (m)", "Z (m)", "Rx (rad)", "Ry (rad)", "Rz (rad)"]
         )
-        self.tableau_points.horizontalHeader().setStretchLastSection(True)
+        header = self.tableau_points.horizontalHeader()
+        assert header is not None  # toujours présent sur un QTableWidget
+        header.setStretchLastSection(True)
         form.addWidget(self.tableau_points)
 
         root.addWidget(box, alignment=Qt.AlignmentFlag.AlignHCenter)
         self._on_apply_rate()
 
-    def enregistrer_points_dans_csv(self):
+    def enregistrer_points_dans_csv(self) -> None:
         if not hasattr(self, "points_charges") or not self.points_charges:
             QMessageBox.warning(
                 self,
@@ -125,17 +142,17 @@ class SuiviTrajectoire(QWidget):
                 f"Impossible d'enregistrer le fichier CSV :\n{e!s}",
             )
 
-    def _on_apply_rate(self):
+    def _on_apply_rate(self) -> None:
         vitesse_str = self.rate_combo.currentText()
         vitesse_deg_s = int(vitesse_str.split()[0])
         vitesse_rad_s = np.radians(vitesse_deg_s)
         self.speed = vitesse_rad_s
 
-    def update_state(self, pose, joints):
+    def update_state(self, pose: Iterable[float], joints: Iterable[float]) -> None:
         self.current_pose = list(pose)
         self.current_joints = list(joints)
 
-    def ajouter_point(self):
+    def ajouter_point(self) -> None:
 
         if self.current_pose is None:
             QMessageBox.warning(
@@ -158,7 +175,7 @@ class SuiviTrajectoire(QWidget):
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.tableau_points.setItem(ligne_idx, col_idx, item)
 
-    def ouvrir_explorateur(self):
+    def ouvrir_explorateur(self) -> None:
         # Utilisation du QFileDialog natif de Qt
         chemin_fichier, _ = QFileDialog.getOpenFileName(
             self,
@@ -207,7 +224,7 @@ class SuiviTrajectoire(QWidget):
             )
             self.bouton_demarrer.setEnabled(False)
 
-    def lancer_robot(self):
+    def lancer_robot(self) -> None:
 
         self.tableau_points.setRowCount(len(self.points_charges))
         point = self.points_charges[self.index]
@@ -237,7 +254,7 @@ class SuiviTrajectoire(QWidget):
                     if item is not None:
                         item.setBackground(QColor("white"))
 
-    def colorer_ligne(self, ligne, couleur):
+    def colorer_ligne(self, ligne: int, couleur: str) -> None:
         for colonne in range(self.tableau_points.columnCount()):
             item = self.tableau_points.item(ligne, colonne)
             old_item = self.tableau_points.item(self.index - 1, colonne)

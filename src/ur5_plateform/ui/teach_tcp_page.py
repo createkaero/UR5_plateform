@@ -1,7 +1,7 @@
 """Page Teach TCP."""
 
+from ..qt_signal import Signal
 from PyQt6.QtCore import Qt
-from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QDoubleSpinBox
 from PyQt6.QtWidgets import QFileDialog
 from PyQt6.QtWidgets import QFormLayout
@@ -19,11 +19,15 @@ import csv
 
 
 class TeachTCPPage(QWidget):
-    tcp_added = pyqtSignal(str, list)
-    capture_requested = pyqtSignal()
+    tcp_added = Signal(str, list)
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    name_input: QLineEdit
+    spin_boxes: dict[str, QDoubleSpinBox]
+    tcp_list_widget: QListWidget
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
+        super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
 
         root = QVBoxLayout(self)
 
@@ -70,7 +74,7 @@ class TeachTCPPage(QWidget):
         )
         root.addWidget(list_box, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-    def _on_add_clicked(self):
+    def _on_add_clicked(self) -> None:
         name = self.name_input.text().strip()
         if not name:
             QMessageBox.warning(
@@ -84,7 +88,7 @@ class TeachTCPPage(QWidget):
         self.tcp_list_widget.addItem(f"{name} : {[f'{v:.4f}' for v in pose]}")
         self.name_input.clear()
 
-    def _on_enregistrer_clicked(self):
+    def _on_enregistrer_clicked(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
             self, "Enregistrer sous", "tcp_list.csv", "CSV (*.csv)"
         )
@@ -95,7 +99,9 @@ class TeachTCPPage(QWidget):
                 writer = csv.writer(f)
                 writer.writerow(["name", "X", "Y", "Z", "RX", "RY", "RZ"])
                 for i in range(self.tcp_list_widget.count()):
-                    name, pose_str = self.tcp_list_widget.item(i).text().split(" : ", 1)
+                    item = self.tcp_list_widget.item(i)
+                    assert item is not None  # 0 <= i < count()
+                    name, pose_str = item.text().split(" : ", 1)
                     pose = [float(v) for v in ast.literal_eval(pose_str)]
                     writer.writerow([name, *pose])
 
@@ -109,7 +115,7 @@ class TeachTCPPage(QWidget):
                 f"Impossible d'enregistrer le fichier : {e}",
             )
 
-    def _on_load_clicked(self):
+    def _on_load_clicked(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Charger un fichier CSV", "", "CSV (*.csv)"
         )

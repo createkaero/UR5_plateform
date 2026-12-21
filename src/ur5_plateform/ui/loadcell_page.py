@@ -7,7 +7,7 @@ from ..loadcell_processing import BatchLowPass
 from ..loadcell_processing import SampleRing
 from ..loadcell_processing import WRENCH_CHANNELS
 from ..loadcell_processing import block_mean
-from PyQt6.QtCore import pyqtSignal
+from ..qt_signal import Signal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QCheckBox
 from PyQt6.QtWidgets import QComboBox
@@ -21,21 +21,23 @@ from PyQt6.QtWidgets import QMessageBox
 from PyQt6.QtWidgets import QPushButton
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
+from collections.abc import Container
+import numpy as np
 import pyqtgraph as pg
 
 # --- PAGE LOAD CELL ---
 
 
 class LoadcellPage(QWidget):
-    connect_requested = pyqtSignal(str, int)
-    record_toggled = pyqtSignal(bool, str)
-    refresh_requested = pyqtSignal(float, int, int)
-    tare_requested = pyqtSignal()
-    tangage_requested = pyqtSignal()
-    roulis_requested = pyqtSignal()
-    Yaw_requested = pyqtSignal()
-    calibration_request = pyqtSignal()
-    calibration_parameters_requested = pyqtSignal()
+    connect_requested = Signal(str, int)
+    record_toggled = Signal(bool, str)
+    refresh_requested = Signal(float, int, int)
+    tare_requested = Signal()
+    tangage_requested = Signal()
+    roulis_requested = Signal()
+    Yaw_requested = Signal()
+    calibration_request = Signal()
+    calibration_parameters_requested = Signal()
 
     CHANNELS = WRENCH_CHANNELS
     UNITS = ("N", "N", "N", "Nm", "Nm", "Nm")
@@ -50,8 +52,31 @@ class LoadcellPage(QWidget):
     FILTER_CUTOFF_HZ = 5.0
     FILTER_ENABLED = True
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    display_filter: BatchLowPass
+    history: SampleRing
+    host_input: QLineEdit
+    port_input: QLineEdit
+    connect_btn: QPushButton
+    reading_labels: dict[str, QLabel]
+    channel_checkboxes: dict[str, QCheckBox]
+    filter_checkbox: QCheckBox
+    tare_btn: QPushButton
+    take_calibration: QPushButton
+    calibration_parameters: QPushButton
+    tangage_btn: QPushButton
+    roulis_btn: QPushButton
+    Yaw_btn: QPushButton
+    step_combo: QComboBox
+    start_combo: QComboBox
+    stop_combo: QComboBox
+    record_btn: QPushButton
+    record_status_label: QLabel
+    plot_widget: pg.PlotWidget
+    curves: dict[str, pg.PlotDataItem]
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
+        super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
 
         # Passe-bas (affichage seulement), appliqué à chaque échantillon à la
         # vraie cadence du capteur
@@ -207,7 +232,9 @@ class LoadcellPage(QWidget):
         # Axe x fixe (temps relatif au dernier échantillon) : pyqtgraph ne
         # reconstruit pas l'axe et la grille verticale à chaque
         # rafraîchissement, comme il le fait quand l'axe défile (~15 %)
-        self.plot_widget.setXRange(
+        plot_item = self.plot_widget.getPlotItem()
+        assert plot_item is not None  # créé par PlotWidget.__init__
+        plot_item.getViewBox().setXRange(
             -self.PLOT_WINDOW_S, 0, padding=0
         )  # coupe aussi l'autorange en x
         self.plot_widget.setMouseEnabled(x=False, y=True)
@@ -235,13 +262,13 @@ class LoadcellPage(QWidget):
         self.set_connected(False)
         self.showMaximized()
 
-    def _on_filter_toggled(self, checked):
+    def _on_filter_toggled(self, checked: bool) -> None:
         self.FILTER_ENABLED = checked
         # Réinitialise l'état du filtre pour éviter un saut à la réactivation
         self.display_filter.reset()
         self._apply_curve_style()
 
-    def _apply_curve_style(self):
+    def _apply_curve_style(self) -> None:
         """Trait selon le mode d'affichage (6 courbes x 10 s, budget 40 ms).
 
         Filtre actif : 500 moyennes par courbe en trait de 2 px sans
@@ -256,15 +283,15 @@ class LoadcellPage(QWidget):
             curve.opts["antialias"] = not filtered  # appliqué par setPen
             curve.setPen(pg.mkPen(color=color, width=2 if filtered else 1))
 
-    def _on_channel_toggled(self, channel, checked):
+    def _on_channel_toggled(self, channel: str, checked: bool) -> None:
         self.curves[channel].setVisible(checked)
 
-    def _set_channels(self, channels_to_show):
+    def _set_channels(self, channels_to_show: Container[str]) -> None:
         """Coche uniquement les canaux donnés, décoche les autres."""
         for channel, cb in self.channel_checkboxes.items():
             cb.setChecked(channel in channels_to_show)
 
-    def _on_apply_step(self):
+    def _on_apply_step(self) -> None:
         STEP = float(self.step_combo.currentText().split()[0])
         START = int(self.start_combo.currentText().split()[0])
         STOP = int(self.stop_combo.currentText().split()[0])
@@ -277,7 +304,7 @@ class LoadcellPage(QWidget):
         else:
             self.refresh_requested.emit(STEP, START, STOP)
 
-    def _on_record_toggled(self, checked):
+    def _on_record_toggled(self, checked: bool) -> None:
         if checked:
             path, _ = QFileDialog.getSaveFileName(
                 self, "Enregistrer sous", "loadcell.csv", "CSV (*.csv)"
@@ -296,7 +323,7 @@ class LoadcellPage(QWidget):
             self.record_status_label.setText("Non enregistré")
             self.record_toggled.emit(False, "")
 
-    def set_connected(self, connected):
+    def set_connected(self, connected: bool) -> None:
         self.connect_btn.setEnabled(not connected)
         self.record_btn.setEnabled(connected)
         self.take_calibration.setEnabled(connected)
@@ -305,17 +332,19 @@ class LoadcellPage(QWidget):
         #    "color:#66bb6a;font-weight:bold;" if connected else "color:#ef5350;"
         # )
 
-    def set_connecting(self, connecting):
+    def set_connecting(self, connecting: bool) -> None:
         self.connect_btn.setEnabled(not connecting)
 
-    def calibration_done(self, finish):
+    def calibration_done(self, finish: bool) -> None:
         self.tare_btn.setEnabled(finish)
         self.tangage_btn.setEnabled(finish)
         self.roulis_btn.setEnabled(finish)
         self.Yaw_btn.setEnabled(finish)
         self.take_calibration.setEnabled(not finish)
 
-    def update_samples(self, t, wrench, draw=True, plot=True):
+    def update_samples(
+        self, t: np.ndarray, wrench: np.ndarray, draw: bool = True, plot: bool = True
+    ) -> None:
         """Ajoute un lot d'échantillons : t (n,) en s, wrench (n, 6).
 
         Le filtre et l'historique avancent toujours. Si draw (page visible),
@@ -344,7 +373,7 @@ class LoadcellPage(QWidget):
         for i, channel in enumerate(self.CHANNELS):
             self.curves[channel].setData(times, values[:, i])
 
-    def clear_history(self):
+    def clear_history(self) -> None:
         """Nouvelle connexion : le temps capteur repart de 0."""
         self.history.clear()
         self.display_filter.reset()

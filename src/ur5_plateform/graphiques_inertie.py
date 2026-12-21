@@ -15,35 +15,36 @@ Figures produites :
 from matplotlib.figure import Figure
 from pathlib import Path
 import numpy as np
+import pandas as pd
 
 AXES_COULEURS = ["C0", "C1", "C2"]  # x, y, z : même couleur d'une figure à l'autre
 
 
-def _enregistrer(fig, sortie, prefixe, nom):
+def _enregistrer(fig: Figure, sortie: str | Path, prefixe: str, nom: str) -> None:
     fig.savefig(Path(sortie) / f"{prefixe}_{nom}.png", dpi=150)
 
 
 def tracer_graphiques_inertie(
     *,
-    temps_loadcell,
-    temps_robot,
-    df,
-    df_robot,
-    T_mesure_base,
-    T_modele_base,
-    I_mat,
-    moments,
-    axes_principaux,
-    r2,
-    rmse,
-    sortie,
-    prefixe,
-    fs_robot,
-    cutoff_hz,
-    savgol_window,
-    rang=None,
-    cond=None,
-):
+    temps_loadcell: np.ndarray,
+    temps_robot: np.ndarray,
+    df: pd.DataFrame,
+    df_robot: pd.DataFrame,
+    T_mesure_base: np.ndarray,
+    T_modele_base: np.ndarray,
+    I_mat: np.ndarray,
+    moments: np.ndarray,
+    axes_principaux: np.ndarray,
+    r2: np.ndarray,
+    rmse: np.ndarray,
+    sortie: str | Path,
+    prefixe: str,
+    fs_robot: float,
+    cutoff_hz: float,
+    savgol_window: int,
+    rang: int | None = None,
+    cond: float | None = None,
+) -> None:
     """
     temps_loadcell, temps_robot : vecteurs de temps (s)
     df                          : DataFrame loadcell (colonnes Tx.. filtrées et Tx_raw..)

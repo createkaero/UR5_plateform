@@ -6,6 +6,7 @@ sendall, settimeout), ce qui permet de les tester sans matériel.
 """
 
 from dataclasses import dataclass
+from typing import Protocol
 import struct
 import time
 
@@ -25,7 +26,15 @@ class Frame:
     values: tuple  # Fx, Fy, Fz (N), Mx, My, Mz (N·m)
 
 
-def checksum(frame: bytes) -> int:
+class SocketLike(Protocol):
+    """Ce que les fonctions de session demandent d'un socket (socket.socket ou un faux)."""
+
+    def recv(self, bufsize: int, /) -> bytes: ...
+    def sendall(self, data: bytes, /) -> None: ...
+    def settimeout(self, value: float, /) -> None: ...
+
+
+def checksum(frame: bytes | bytearray) -> int:
     """SUM : somme des octets de données, modulo 256.
 
     Non explicité par le manuel ; déduit des deux trames d'exemple (p. 13, 24).
@@ -42,17 +51,23 @@ class M8128FrameParser:
     juste après son 0xAA, pour ne pas manquer un vrai en-tête caché dedans.
     """
 
-    def __init__(self):
+    _buf: bytearray
+    frames_ok: int
+    checksum_errors: int
+    length_errors: int
+    bytes_discarded: int
+
+    def __init__(self) -> None:
         self._buf = bytearray()
         self.frames_ok = 0
         self.checksum_errors = 0
         self.length_errors = 0
         self.bytes_discarded = 0
 
-    def feed(self, chunk) -> list:
+    def feed(self, chunk: bytes) -> list[Frame]:
         buf = self._buf
         buf += chunk
-        frames = []
+        frames: list[Frame] = []
         pos = 0
         end = len(buf)
         while True:
@@ -99,7 +114,17 @@ class SequenceTracker:
     indétectable, mais le délai du socket (2 s) coupe la connexion bien avant.
     """
 
-    def __init__(self, rate_hz):
+    rate_hz: float
+    packets_received: int
+    packets_missed: int
+    duplicates: int
+    missed_packets_per_s: float
+    _prev: int | None
+    _index: int
+    _window_start: int
+    _window_missed: int
+
+    def __init__(self, rate_hz: float) -> None:
         self.rate_hz = rate_hz
         self.packets_received = 0
         self.packets_missed = 0
@@ -111,7 +136,7 @@ class SequenceTracker:
         self._window_start = 0
         self._window_missed = 0
 
-    def update(self, seq):
+    def update(self, seq: int) -> float | None:
         if self._prev is None:
             self._prev = seq
             self.packets_received = 1
@@ -144,11 +169,11 @@ class M8128Error(Exception):
     """Réponse absente ou inattendue du M8128."""
 
 
-def send_command(sock, command: str):
+def send_command(sock: SocketLike, command: str) -> None:
     sock.sendall(f"AT+{command}\r\n".encode("ascii"))
 
 
-def stop_stream_and_drain(sock):
+def stop_stream_and_drain(sock: SocketLike) -> None:
     """Arrête un flux éventuel (session précédente mal fermée) et vide l'entrée."""
     send_command(sock, "GSD=STOP")
     sock.settimeout(DRAIN_QUIET_S)
@@ -166,7 +191,7 @@ def stop_stream_and_drain(sock):
             )
 
 
-def read_reply(sock, command: str) -> str:
+def read_reply(sock: SocketLike, command: str) -> str:
     """Lit la réponse ACK+<command>=<paramètre>$OK et retourne le paramètre."""
     deadline = time.monotonic() + REPLY_TIMEOUT_S
     line = bytearray()
@@ -190,7 +215,7 @@ def read_reply(sock, command: str) -> str:
     return parameter
 
 
-def query_sample_rate(sock) -> float:
+def query_sample_rate(sock: SocketLike) -> float:
     send_command(sock, "SMPF=?")
     reply = read_reply(sock, "SMPF")
     try:
@@ -201,7 +226,7 @@ def query_sample_rate(sock) -> float:
         ) from None
 
 
-def ensure_sample_rate(sock, rate_hz) -> bool:
+def ensure_sample_rate(sock: SocketLike, rate_hz: int) -> bool:
     """Impose la fréquence d'échantillonnage ; retourne True si elle a été écrite.
 
     SMPF est stocké en mémoire flash (§6) : on ne l'écrit qu'en cas d'écart,

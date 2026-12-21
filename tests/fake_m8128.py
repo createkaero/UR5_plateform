@@ -12,7 +12,12 @@ import threading
 import time
 
 
-def make_frame(seq, values, *, corrupt_sum=False):
+def make_frame(
+    seq: int,
+    values: tuple[float, float, float, float, float, float],
+    *,
+    corrupt_sum: bool = False,
+) -> bytes:
     body = struct.pack("<6f", *values)
     frame = bytearray(
         m8128.HEADER + struct.pack(">HH", m8128.PACKAGE_LENGTH, seq % 65536) + body
@@ -21,22 +26,45 @@ def make_frame(seq, values, *, corrupt_sum=False):
     return bytes(frame)
 
 
-def values_for(seq):
+def values_for(seq: int) -> tuple[float, float, float, float, float, float]:
     return (float(seq), 0.5, -1.0, 0.25, -0.125, 2.0)
 
 
 class FakeM8128:
-    def __init__(self, *, rate_hz=1000, accept_rate=True, stream_on_connect=False):
-        self.rate_hz = rate_hz  # « mémoire flash »
-        self.accept_rate = accept_rate  # False : SMPF=… répond OK mais ne change rien
-        self.stream_on_connect = stream_on_connect  # flux d'une session mal fermée
-        self.frames_per_burst = 20  # trames par envoi, toutes les 20 ms
-        self.next_seq = 65530  # proche du bouclage 16 bits
-        self.skip = set()  # numéros de paquet à ne pas envoyer
-        self.garbage_every = None  # octets parasites tous les N envois
+    rate_hz: int  # « mémoire flash »
+    accept_rate: bool  # False : SMPF=… répond OK mais ne change rien
+    stream_on_connect: bool  # flux d'une session mal fermée
+    frames_per_burst: int  # trames par envoi, toutes les 20 ms
+    next_seq: int  # proche du bouclage 16 bits
+    skip: set[int]  # numéros de paquet à ne pas envoyer
+    garbage_every: int | None  # octets parasites tous les N envois
+    commands: list[str]
+    streaming: threading.Event
+    stopped: threading.Event  # GSD=STOP reçu pendant le flux
+    _server: socket.socket
+    port: int
+    _conn: socket.socket | None
+    _send_lock: threading.Lock
+    _closing: bool
+    _thread: threading.Thread
+
+    def __init__(
+        self,
+        *,
+        rate_hz: int = 1000,
+        accept_rate: bool = True,
+        stream_on_connect: bool = False,
+    ) -> None:
+        self.rate_hz = rate_hz
+        self.accept_rate = accept_rate
+        self.stream_on_connect = stream_on_connect
+        self.frames_per_burst = 20
+        self.next_seq = 65530
+        self.skip = set()
+        self.garbage_every = None
         self.commands = []
         self.streaming = threading.Event()
-        self.stopped = threading.Event()  # GSD=STOP reçu pendant le flux
+        self.stopped = threading.Event()
         self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._server.bind(("127.0.0.1", 0))
         self._server.listen(1)
@@ -47,7 +75,7 @@ class FakeM8128:
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
 
-    def close(self):
+    def close(self) -> None:
         self._closing = True
         self.streaming.clear()
         for s in (self._conn, self._server):
@@ -58,11 +86,13 @@ class FakeM8128:
                     pass
         self._thread.join(2)
 
-    def _send(self, data):
+    def _send(self, data: bytes) -> None:
+        conn = self._conn
+        assert conn is not None, "_send() avant la connexion du client"
         with self._send_lock:
-            self._conn.sendall(data)
+            conn.sendall(data)
 
-    def _serve(self):
+    def _serve(self) -> None:
         try:
             self._conn, _ = self._server.accept()
         except OSError:
@@ -85,7 +115,7 @@ class FakeM8128:
         finally:
             self.streaming.clear()
 
-    def _handle(self, line):
+    def _handle(self, line: str) -> None:
         self.commands.append(line)
         if line == "AT+GSD":
             self.streaming.set()
@@ -103,7 +133,7 @@ class FakeM8128:
         else:
             self._send(f"ACK+{line[3:]}$ERROR\r\n".encode())
 
-    def _stream(self):
+    def _stream(self) -> None:
         bursts = 0
         while not self._closing:
             if not self.streaming.wait(0.05):
