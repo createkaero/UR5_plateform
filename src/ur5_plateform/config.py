@@ -400,7 +400,9 @@ UR5_DH_D = [0.089159, 0, 0, 0.10915, 0.09465, 0.0823]
 UR5_DH_ALPHA = [np.pi / 2, 0, 0, np.pi / 2, -np.pi / 2, 0]
 
 
-R_LC_TO_TCP = np.array(
+# Rotation loadcell -> TCP par défaut, avant la première calibration. Jamais
+# modifiée : la calibration produit sa propre rotation (CompensationConfig).
+DEFAULT_R_LC_TO_TCP = np.array(
     [
         [0.99969, -0.02403, -0.00586],
         [0.02429, 0.99855, 0.04811],

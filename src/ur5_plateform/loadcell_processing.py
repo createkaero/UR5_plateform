@@ -1,13 +1,12 @@
 """Traitement des lectures de la loadcell : compensation, enregistrement CSV, affichage.
 
-Logique pure (aucune dépendance Qt) pour pouvoir la tester et, plus tard,
-l'exécuter hors du thread GUI.
+Logique pure (aucune dépendance Qt) : la compensation et l'enregistrement
+s'exécutent sur le thread loadcell, l'affichage sur le thread GUI.
 """
 
-from .compensation import CalibrationSettings
 from .compensation import compensate_wrench
 from .compensation import rotation_tcp_to_base
-from . import config
+from dataclasses import dataclass
 import csv
 import math
 
@@ -34,51 +33,36 @@ CSV_HEADER = [
 # --- COMPENSATION ---
 
 
-class WrenchProcessor:
-    """Lecture brute de la loadcell -> lecture affichée / enregistrée.
+def compensate(reading, pose, cfg):
+    """Retire biais et gravité (CompensationConfig cfg) et exprime dans la base."""
+    Rlc = cfg.R_lc_to_tcp
+    R_bt = rotation_tcp_to_base(pose[3:6])  # TCP -> base
+    r_ref = cfg.settings.reference_point_tcp(cfg.cog, Rlc, R_bt)
+    return tuple(compensate_wrench(reading, R_bt, Rlc, cfg.empty, cfg.payload, r_ref))
 
-    Tant que la compensation n'est pas activée (tare), la lecture brute passe
-    telle quelle ; ensuite biais et gravité sont retirés et le résultat est
-    exprimé dans la base. Les décalages manuels sont ajoutés dans les deux cas.
+
+def process(reading, pose, cfg):
+    """Lecture brute -> lecture affichée / enregistrée.
+
+    Tant que la compensation n'est pas active, la lecture brute passe telle
+    quelle ; les décalages manuels sont ajoutés dans les deux cas.
     """
+    if pose is None or not cfg.active:
+        wrench = tuple(reading)
+    else:
+        wrench = compensate(reading, pose, cfg)
+    return tuple(float(v) for v in cfg.settings.add_offsets(wrench))
 
-    def __init__(self):
-        self.settings = CalibrationSettings()
-        self.empty = None  # GravityModel, calibration à vide
-        self.payload = None  # GravityModel, calibration avec l'objet
-        self.cog = None  # centre de masse de l'objet, repère loadcell (m)
-        self.tare = [0] * 6
-        self.last_raw = None
 
-    @property
-    def compensation_active(self):
-        # La « tare » ne sert que d'indicateur : la lecture mémorisée n'est
-        # jamais soustraite, seul le fait qu'elle soit non nulle compte.
-        return any(self.tare)
+@dataclass(frozen=True)
+class WrenchState:
+    """Dernier échantillon publié par le thread loadcell (LoadcellWorker.latest)."""
 
-    def tare_from_last_reading(self):
-        """Active la compensation. Retourne False si aucune lecture reçue."""
-        if self.last_raw is None:
-            return False
-        self.tare = list(self.last_raw)
-        return True
-
-    def compensate(self, reading, pose):
-        Rlc = config.R_LC_TO_TCP  # loadcell -> TCP (mis à jour par la calibration)
-        R_bt = rotation_tcp_to_base(pose[3:6])  # TCP -> base
-        r_ref = self.settings.reference_point_tcp(self.cog, Rlc, R_bt)
-        return tuple(
-            compensate_wrench(reading, R_bt, Rlc, self.empty, self.payload, r_ref)
-        )
-
-    def process(self, reading, pose):
-        self.last_raw = reading
-        if pose is None or not self.compensation_active:
-            wrench = tuple(reading)
-        else:
-            wrench = self.compensate(reading, pose)
-        return tuple(self.settings.add_offsets(wrench))
-
+    t: float  # temps capteur (s), à partir des numéros de paquet
+    seq: int  # PackageNo du M8128
+    n: int  # échantillons reçus depuis la connexion
+    raw: tuple  # lecture brute, repère loadcell
+    wrench: tuple  # lecture traitée, affichée et enregistrée
 
 # --- ENREGISTREMENT CSV ---
 

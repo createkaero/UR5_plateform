@@ -105,34 +105,51 @@ def test_ui_tick_refreshes_loadcell_display(win, monkeypatch):
     shown = []
     monkeypatch.setattr(win.loadcell_page, "update_reading", shown.append)
 
-    win._on_ui_tick()  # aucune lecture encore
+    win._on_ui_tick()  # pas de worker
     win.loadcell_worker = FakeLoadcellWorker()
-    win._on_loadcell_reading((1.0, 2.0, 3.0, 0.1, 0.2, 0.3))
+    win._on_ui_tick()  # aucune lecture encore
+    win.loadcell_worker.publish((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), wrench=(9.0,) * 6)
     win._on_ui_tick()
 
-    assert shown == [win._latest_tared]
+    assert shown == [(9.0,) * 6]
 
 
-def test_loadcell_sample_uses_latest_pose_for_compensation_and_csv(win):
+def test_loadcell_sample_uses_latest_pose_for_compensation_and_csv(win, monkeypatch):
+    """Le thread loadcell lit l'état robot de la fenêtre pour chaque échantillon."""
+    from ur5_plateform.compensation import GravityModel
+    from ur5_plateform.loadcell import LoadcellWorker
     from ur5_plateform.loadcell_processing import CsvRecorder
+    from ur5_plateform.loadcell_processing import compensate
+    from ur5_plateform.m8128 import Frame
+    from ur5_plateform.ui import main_window
 
+    created = []
+
+    class UnstartedWorker(LoadcellWorker):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(main_window, "LoadcellWorker", UnstartedWorker)
+    model = GravityModel(b_f=[0.5, 0, 0], w=[0, 0, -4.0], b_t=[0, 0.1, 0], r=[0, 0, 0.02])
+    win._update_compensation(empty=model, payload=model, active=True)  # dépend de la pose
+    win._on_loadcell_connect_requested("host", 4008)
+    (worker,) = created
     win.receive_worker = FakeReceiveWorker()
     win.receive_worker.latest = RobotState.now(POSE, JOINTS, SPEED)
-    from ur5_plateform.compensation import GravityModel
-
-    model = GravityModel(b_f=[0.5, 0, 0], w=[0, 0, -4.0], b_t=[0, 0.1, 0], r=[0, 0, 0.02])
-    win.wrench_processor.empty = win.wrench_processor.payload = model
-    win.wrench_processor.tare = [1] * 6  # compensation active (dépend de la pose)
     buf = io.StringIO()
-    win.recorder = CsvRecorder(buf)
-    win.recording = True
-    win.high_frequency = True
+    worker.start_recording(CsvRecorder(buf))
+    worker._apply_recorder_requests()
+    worker.high_frequency = True
     reading = (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)
 
-    win._on_loadcell_reading(reading)
+    worker._handle_sample(0.0, Frame(1, reading))
 
-    expected = win.wrench_processor.compensate(reading, POSE)
-    assert list(win._latest_tared) == pytest.approx(list(expected))
+    expected = compensate(reading, POSE, win.compensation)
+    assert list(worker.latest.wrench) == pytest.approx(list(expected))
     row = buf.getvalue().splitlines()[1].split(",")
     assert [float(v) for v in row[7:13]] == pytest.approx(POSE)
     assert [float(v) for v in row[13:19]] == pytest.approx(SPEED)

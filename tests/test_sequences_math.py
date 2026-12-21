@@ -11,6 +11,7 @@ from numpy.testing import assert_allclose
 from types import SimpleNamespace
 from ur5_plateform import config
 from ur5_plateform.calibration import estimer_biais_et_gravite
+from ur5_plateform.compensation import GravityModel
 from ur5_plateform.sequences import LoadcellTare
 from ur5_plateform.sequences import points_balayage
 import math
@@ -50,7 +51,7 @@ def test_calc_R_LC_TO_TCP_recovers_rotation(seed):
 
 def test_calc_R_LC_TO_TCP_is_proper_rotation(rng):
     rotvecs = calibration_rotvecs()
-    readings = synth_readings(rotvecs, config.R_LC_TO_TCP, **EMPTY)
+    readings = synth_readings(rotvecs, config.DEFAULT_R_LC_TO_TCP, **EMPTY)
     noisy = [x + rng.normal(0, 0.05, 6) for x in readings]
 
     R_est = LoadcellTare.calc_R_LC_TO_TCP(None, noisy, rotvecs)
@@ -76,11 +77,11 @@ def test_calc_R_LC_TO_TCP_ignores_bias(rng):
 
 
 def test_data_transformation_leaves_only_payload(rng):
-    config.R_LC_TO_TCP = random_rotation(rng, max_angle=0.2)
+    Rlc = random_rotation(rng, max_angle=0.2)
     rv = np.array([0.3, -0.4, 0.1])
-    empty = synth_readings([rv], config.R_LC_TO_TCP, **EMPTY)[0]
-    payload = synth_readings([rv], config.R_LC_TO_TCP, **PAYLOAD)[0]
-    stub = SimpleNamespace(**EMPTY)
+    empty = synth_readings([rv], Rlc, **EMPTY)[0]
+    payload = synth_readings([rv], Rlc, **PAYLOAD)[0]
+    stub = SimpleNamespace(R_lc_to_tcp=Rlc, empty=GravityModel(**EMPTY))
 
     out = LoadcellTare.Data_transformation(stub, tuple(empty + payload), rv)
 
@@ -94,11 +95,11 @@ def test_full_two_pass_calibration_pipeline(rng):
 
     # Passe à vide (comme LoadcellTare._run_empty)
     empty_readings = synth_readings(rotvecs, R_true, **EMPTY)
-    config.R_LC_TO_TCP = LoadcellTare.calc_R_LC_TO_TCP(None, empty_readings, rotvecs)
-    b_f, w, b_t, r = estimer_biais_et_gravite(empty_readings, rotvecs)
+    Rlc = LoadcellTare.calc_R_LC_TO_TCP(None, empty_readings, rotvecs)
+    b_f, w, b_t, r = estimer_biais_et_gravite(empty_readings, rotvecs, Rlc)
 
     # Passe avec objet (comme LoadcellTare._run_with_object)
-    stage1 = SimpleNamespace(b_f=b_f, w=w, b_t=b_t, r=r)
+    stage1 = SimpleNamespace(R_lc_to_tcp=Rlc, empty=GravityModel(b_f, w, b_t, r))
     transformed = []
     for rv, x_empty, x_payload in zip(
         rotvecs,
@@ -108,9 +109,9 @@ def test_full_two_pass_calibration_pipeline(rng):
         transformed.append(
             LoadcellTare.Data_transformation(stage1, tuple(x_empty + x_payload), rv)
         )
-    b_f2, w2, b_t2, r2 = estimer_biais_et_gravite(transformed, rotvecs)
+    b_f2, w2, b_t2, r2 = estimer_biais_et_gravite(transformed, rotvecs, Rlc)
 
-    assert_allclose(config.R_LC_TO_TCP, R_true, atol=1e-9)
+    assert_allclose(Rlc, R_true, atol=1e-9)
     assert_allclose(w, EMPTY["w"], atol=1e-9)
     assert_allclose(w2, PAYLOAD["w"], atol=1e-9)
     assert_allclose(b_f2, 0, atol=1e-9)

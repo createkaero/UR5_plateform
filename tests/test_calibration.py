@@ -21,14 +21,13 @@ def test_skew_matches_cross_product(rng):
     assert_allclose(skew(a) @ b, np.cross(a, b))
 
 
-@pytest.mark.parametrize("use_config_rotation", [True, False])
-def test_recovers_parameters_from_calibration_points(rng, use_config_rotation):
-    if not use_config_rotation:
-        config.R_LC_TO_TCP = random_rotation(rng)
+@pytest.mark.parametrize("use_default_rotation", [True, False])
+def test_recovers_parameters_from_calibration_points(rng, use_default_rotation):
+    Rlc = config.DEFAULT_R_LC_TO_TCP if use_default_rotation else random_rotation(rng)
     rotvecs = calibration_rotvecs()
-    readings = synth_readings(rotvecs, config.R_LC_TO_TCP, B_F, W, B_T, COG)
+    readings = synth_readings(rotvecs, Rlc, B_F, W, B_T, COG)
 
-    b_f, w, b_t, r = estimer_biais_et_gravite(readings, rotvecs)
+    b_f, w, b_t, r = estimer_biais_et_gravite(readings, rotvecs, Rlc)
 
     assert_allclose(b_f, B_F, atol=1e-9)
     assert_allclose(w, W, atol=1e-9)
@@ -39,10 +38,11 @@ def test_recovers_parameters_from_calibration_points(rng, use_config_rotation):
 def test_accepts_tuples_and_lists():
     """La séquence passe des tuples (lectures) et des listes (pose[3:])."""
     rotvecs = calibration_rotvecs()
-    readings = synth_readings(rotvecs, config.R_LC_TO_TCP, B_F, W, B_T, COG)
+    Rlc = config.DEFAULT_R_LC_TO_TCP
+    readings = synth_readings(rotvecs, Rlc, B_F, W, B_T, COG)
 
     b_f, w, b_t, r = estimer_biais_et_gravite(
-        [tuple(x) for x in readings], [list(rv) for rv in rotvecs]
+        [tuple(x) for x in readings], [list(rv) for rv in rotvecs], Rlc
     )
 
     assert_allclose(r, COG, atol=1e-9)
@@ -51,13 +51,14 @@ def test_accepts_tuples_and_lists():
 def test_noise_gives_small_error(rng):
     """Bruit réaliste de capteur : l'erreur d'estimation reste bornée."""
     rotvecs = calibration_rotvecs()
-    readings = synth_readings(rotvecs, config.R_LC_TO_TCP, B_F, W, B_T, COG)
+    Rlc = config.DEFAULT_R_LC_TO_TCP
+    readings = synth_readings(rotvecs, Rlc, B_F, W, B_T, COG)
     noisy = [
         x + np.concatenate([rng.normal(0, 0.02, 3), rng.normal(0, 0.001, 3)])
         for x in readings
     ]
 
-    b_f, w, b_t, r = estimer_biais_et_gravite(noisy, rotvecs)
+    b_f, w, b_t, r = estimer_biais_et_gravite(noisy, rotvecs, Rlc)
 
     assert_allclose(w, W, atol=0.1)
     assert_allclose(b_f, B_F, atol=0.1)

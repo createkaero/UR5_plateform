@@ -67,8 +67,10 @@ def test_robot_state_source_reads_the_current_worker(win):
 
 def test_loadcell_source_is_the_last_raw_reading(win):
     assert win._latest_loadcell_reading() is None
-    win._on_loadcell_reading((1.0, 2.0, 3.0, 0.1, 0.2, 0.3))
-    assert win._latest_loadcell_reading() == (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)
+    win.loadcell_worker.publish((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), wrench=(0.0,) * 6)
+    assert win._latest_loadcell_reading() == (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)  # brute
+    win.loadcell_worker = None
+    assert win._latest_loadcell_reading() is None
 
 
 def test_sequences_built_by_window_use_its_sources(win, monkeypatch):

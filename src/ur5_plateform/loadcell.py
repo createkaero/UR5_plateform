@@ -3,15 +3,21 @@
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
 from . import m8128
+from .compensation import CompensationConfig
 from .config import CUTOFF_HZ
 from .config import FS_LOADCELL
 from .config import LOADCELL_RECV_BYTES
 from .config import LOADCELL_SAMPLE_RATE_HZ
+from .loadcell_processing import WrenchState
+from .loadcell_processing import process
+from .robot_state import IDLE_STATE
 from scipy.signal import butter
 from scipy.signal import sosfiltfilt
 from socket import AF_INET
 from socket import SOCK_STREAM
 from socket import socket
+import threading
+import time
 
 SOCKET_TIMEOUT_S = 2.0  # sans données pendant ce délai, la connexion est perdue
 
@@ -19,19 +25,23 @@ SOCKET_TIMEOUT_S = 2.0  # sans données pendant ce délai, la connexion est perd
 
 
 class LoadcellWorker(QThread):
-    """Session M8128 : configuration à la connexion, puis lecture du flux GSD.
+    """Session M8128, traitement et enregistrement, tout sur ce thread.
 
     À chaque connexion : arrêt d'un flux éventuel, fréquence imposée à
     LOADCELL_SAMPLE_RATE_HZ (écrite seulement si différente), puis flux
     continu découpé et validé par M8128FrameParser. Les numéros de paquet
     donnent le temps capteur et les pertes (tracker).
+
+    Pour chaque échantillon : compensation avec le dernier état robot,
+    ligne CSV si un enregistrement est en cours, puis publication de
+    ``latest`` (WrenchState immuable) que les autres threads lisent à leur
+    rythme. Aucun signal par échantillon.
     """
 
     connected_ok = pyqtSignal()
     connection_failed = pyqtSignal(str)
-    reading_updated = pyqtSignal(tuple)
 
-    def __init__(self, host: str, port: int, parent=None):
+    def __init__(self, host: str, port: int, robot_state=None, compensation=None, parent=None):
         super().__init__(parent)
         self.host = host
         self.port = port
@@ -40,11 +50,49 @@ class LoadcellWorker(QThread):
         self.parser = m8128.M8128FrameParser()
         self.tracker = m8128.SequenceTracker(LOADCELL_SAMPLE_RATE_HZ)
         self.sample_rate_written = False  # True si SMPF a dû être réécrit
-        self.last_sample_time_s = None  # temps capteur du dernier échantillon
+        # () -> RobotState : état robot associé à chaque échantillon
+        self.robot_state = robot_state or (lambda: IDLE_STATE)
+        # Remplacée en bloc par le thread GUI ; lue une fois par échantillon
+        self.compensation = compensation or CompensationConfig()
+        self.high_frequency = False  # CSV : toutes les lectures, sinon 100 Hz max
+        self.latest = None  # WrenchState, None avant le premier échantillon
+        self._n = 0
+        # Enregistrement : le fichier n'est écrit et fermé que sur ce thread.
+        # Le thread GUI dépose ses demandes ; elles sont appliquées entre deux
+        # lectures du socket, et à la sortie de run().
+        self._recorder = None
+        self._recorder_requests = []
+        self._requests_lock = threading.Lock()
+        self._accepting_requests = True
 
     @property
     def missed_packets_per_s(self):
         return self.tracker.missed_packets_per_s
+
+    # --- enregistrement (appelé depuis le thread GUI) ---
+
+    def start_recording(self, recorder) -> bool:
+        """Confie un CsvRecorder ouvert au thread ; False si le thread est terminé."""
+        with self._requests_lock:
+            if not self._accepting_requests:
+                return False
+            self._recorder_requests.append(recorder)
+        return True
+
+    def stop_recording(self):
+        with self._requests_lock:
+            if self._accepting_requests:
+                self._recorder_requests.append(None)
+
+    def _apply_recorder_requests(self):
+        with self._requests_lock:
+            requests, self._recorder_requests = self._recorder_requests, []
+        for recorder in requests:
+            if self._recorder is not None:
+                self._recorder.close()
+            self._recorder = recorder
+
+    # --- thread ---
 
     def _open_session(self):
         self.sock = socket(AF_INET, SOCK_STREAM)
@@ -56,6 +104,17 @@ class LoadcellWorker(QThread):
         m8128.send_command(self.sock, "GSD")
 
     def run(self):
+        try:
+            self._run_session()
+        finally:
+            with self._requests_lock:
+                self._accepting_requests = False
+            self._apply_recorder_requests()
+            if self._recorder is not None:
+                self._recorder.close()
+                self._recorder = None
+
+    def _run_session(self):
         try:
             self._open_session()
         except Exception as e:
@@ -70,16 +129,29 @@ class LoadcellWorker(QThread):
                 chunk = self.sock.recv(LOADCELL_RECV_BYTES)
                 if not chunk:
                     raise ConnectionError("Connexion fermée par le capteur.")
+                self._apply_recorder_requests()
                 for frame in self.parser.feed(chunk):
                     t = self.tracker.update(frame.seq)
-                    if t is None:
-                        continue  # doublon
-                    self.last_sample_time_s = t
-                    self.reading_updated.emit(frame.values)
+                    if t is not None:  # None : doublon
+                        self._handle_sample(t, frame)
             except Exception as e:
                 if self._running:
                     self.connection_failed.emit(str(e))
                 break
+
+    def _handle_sample(self, t, frame):
+        robot = self.robot_state() or IDLE_STATE
+        wrench = process(frame.values, robot.pose, self.compensation)
+        if self._recorder is not None:
+            self._recorder.record(
+                time.perf_counter_ns(),
+                wrench,
+                robot.pose,
+                robot.speed,
+                high_frequency=self.high_frequency,
+            )
+        self._n += 1
+        self.latest = WrenchState(t, frame.seq, self._n, frame.values, wrench)
 
     def stop_polling(self):
         self._running = False

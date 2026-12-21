@@ -11,12 +11,11 @@ from PyQt6.QtWidgets import QStatusBar
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
 from .calibration_dialog import CalibrationParametersDialog
-from ..compensation import GravityModel
+from ..compensation import CompensationConfig
 from ..config import DECCELERATION
 from ..config import JOINT_LIMITS_RAD
 from ..loadcell import LoadcellWorker
 from ..loadcell_processing import CsvRecorder
-from ..loadcell_processing import WrenchProcessor
 from ..robot_workers import ActionWorker
 from ..robot_workers import ConnectWorker
 from ..robot_state import IDLE_STATE
@@ -33,9 +32,9 @@ from .loadcell_page import LoadcellPage
 from .teach_tcp_page import TeachTCPPage
 from .trajectory_page import SuiviTrajectoire
 from .. import config
+import dataclasses
 import numpy as np
 import threading
-import time
 
 # --- FENÊTRE PRINCIPALE ---
 
@@ -66,12 +65,11 @@ class MainWindow(QMainWindow):
 
         # --- VARIABLES LOAD CELL ---
         self.loadcell_worker = None
-        self.recorder = None  # CsvRecorder pendant un enregistrement
-        self.recording = False
-        self.first_tare = True
+        self.recording = False  # le fichier lui-même appartient au thread loadcell
         self.high_frequency = False
-        # Compensation, décalages et paramètres de calibration de la loadcell
-        self.wrench_processor = WrenchProcessor()
+        # Calibration, décalages et activation de la compensation de la loadcell.
+        # Immuable : remplacée en bloc (_update_compensation) et transmise au worker.
+        self.compensation = CompensationConfig()
         self.calibration_a_vide_faite = False
         self.r_cg_tcp = np.zeros(3)
 
@@ -135,7 +133,6 @@ class MainWindow(QMainWindow):
         # --- RAFRAÎCHISSEMENT DE L'AFFICHAGE ---
         # Un seul timer pour tout l'affichage (robot et loadcell) : son coût
         # dépend de ce qui est affiché, pas du débit des données.
-        self._latest_tared = None
         self.ui_timer = QTimer(self)
         self.ui_timer.setInterval(40)  # 25 Hz
         self.ui_timer.timeout.connect(self._on_ui_tick)
@@ -239,8 +236,9 @@ class MainWindow(QMainWindow):
             self.jog_page.update_state(state.pose, state.joints)
         if self.stack.currentWidget() == self.suivi_trajectoire:
             self.suivi_trajectoire.update_state(state.pose, state.joints)
-        if self._latest_tared is not None:
-            self.loadcell_page.update_reading(self._latest_tared)
+        wrench = self._latest_wrench_state()
+        if wrench is not None:
+            self.loadcell_page.update_reading(wrench.wrench)
 
     def _on_connection_failed(self, message):
         self.connection_page.set_connecting(False)
@@ -261,35 +259,51 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Loadcell", "Host et port requis.")
             return
 
+        self._stop_recording_ui()  # le fichier se ferme avec l'ancien worker
         if self.loadcell_worker and self.loadcell_worker.isRunning():
             self.loadcell_worker.stop_polling()
         self.loadcell_page.set_connecting(True)
-        self.loadcell_worker = LoadcellWorker(host, port)
+        self.loadcell_worker = LoadcellWorker(
+            host, port, robot_state=self._robot_state, compensation=self.compensation
+        )
+        self.loadcell_worker.high_frequency = self.high_frequency
         self.loadcell_worker.connected_ok.connect(self._on_loadcell_connected_ok)
         self.loadcell_worker.connection_failed.connect(
             self._on_loadcell_connection_failed
         )
-        self.loadcell_worker.reading_updated.connect(self._on_loadcell_reading)
 
         self.loadcell_worker.start()
+
+    def _latest_wrench_state(self):
+        """Dernier WrenchState publié par le thread loadcell, None sans données."""
+        worker = self.loadcell_worker
+        return worker.latest if worker is not None else None
+
+    def _update_compensation(self, **changes):
+        """Remplace la configuration de compensation en bloc, ici et dans le worker."""
+        self.compensation = dataclasses.replace(self.compensation, **changes)
+        if self.loadcell_worker is not None:
+            self.loadcell_worker.compensation = self.compensation
 
     def _on_loadcell_connected_ok(self):
         self.loadcell_page.set_connected(True)
         self.statusBar().showMessage("Loadcell connectée")
 
     def _on_loadcell_connection_failed(self, message):
+        self._stop_recording_ui()  # le worker a déjà fermé le fichier
         self.loadcell_page.set_connecting(False)
         self.loadcell_page.set_connected(False)
         self.statusBar().showMessage("Loadcell déconnectée")
         QMessageBox.warning(self, "Loadcell", message)
 
     def _on_loadcell_calibrated(self):
-        r_2 = self.wrench_processor.payload.r
-        self.wrench_processor.cog = np.asarray(r_2, float).copy()  # repère loadcell, en m
+        r_2 = self.compensation.payload.r
+        self._update_compensation(cog=np.asarray(r_2, float).copy())  # repère loadcell, en m
         QMessageBox.warning(self, "LoadCell", "Calibration à terminée avec succès!!!")
         self.loadcell_page.calibration_done(True)
-        centre_masse_objet = config.R_LC_TO_TCP @ r_2
-        self.r_cg_tcp = config.R_LC_TO_TCP @ r_2
+        R_lc_to_tcp = self.compensation.R_lc_to_tcp
+        centre_masse_objet = R_lc_to_tcp @ r_2
+        self.r_cg_tcp = R_lc_to_tcp @ r_2
         centre_masse_objet[2] += 0.037  # 37 mm en mètres
         centre_masse_objet = centre_masse_objet
         centre_masse_objet = np.concatenate([centre_masse_objet, [0, 0, 0]])
@@ -301,8 +315,9 @@ class MainWindow(QMainWindow):
         )
         self._on_tcp_added("centre masse objet", centre_masse_objet)
         self._on_tcp_selected(centre_masse_objet)
-        self._on_loadcell_tare_requested()
-        return
+        # Ancienne « tare » : sa seule fonction était d'activer la compensation
+        self._update_compensation(active=True)
+        self.statusBar().showMessage("Compensation de la loadcell activée")
 
     def _on_loadcell_refresh_requested(self, STEP, START, STOP):
 
@@ -312,21 +327,8 @@ class MainWindow(QMainWindow):
 
     def _on_high_frequency_changed(self, state):
         self.high_frequency = state
-
-    def _on_loadcell_reading(self, reading):
-        robot = self._robot_state()
-        tared = self.wrench_processor.process(reading, robot.pose)
-        self._latest_tared = tared
-
-        # Enregistrement (100 Hz max, sauf en mode haute fréquence)
-        if self.recording and self.recorder is not None:
-            self.recorder.record(
-                time.perf_counter_ns(),
-                tared,
-                robot.pose,
-                robot.speed,
-                high_frequency=self.high_frequency,
-            )
+        if self.loadcell_worker is not None:
+            self.loadcell_worker.high_frequency = state
 
     def rotation_entre_tcp(self, tcp1, tcp2):
 
@@ -348,8 +350,12 @@ class MainWindow(QMainWindow):
         return worker.latest if worker is not None else None
 
     def _latest_loadcell_reading(self):
-        """Source loadcell_reading de la calibration : dernière lecture brute."""
-        return self.wrench_processor.last_raw
+        """Source loadcell_reading de la calibration : dernière lecture brute.
+
+        Appelée depuis le thread de la séquence : simples lectures d'attributs.
+        """
+        state = self._latest_wrench_state()
+        return state.raw if state is not None else None
 
     def _start_sequence(self, seq, *, loadcell=False):
         """Vérifie les préconditions puis démarre la séquence (False si refusée).
@@ -380,9 +386,6 @@ class MainWindow(QMainWindow):
     def _on_sequence_failed(self, message):
         QMessageBox.warning(self, "Séquence", message)
 
-    def _on_loadcell_tare_requested(self):
-        if self.wrench_processor.tare_from_last_reading():
-            self.statusBar().showMessage("Loadcell tarée")
 
     def _on_calibration_requested(self):
         calib = getattr(self, "calib", None)
@@ -405,16 +408,16 @@ class MainWindow(QMainWindow):
     def _on_calibration_parameters_requested(self):
         R_bt = R.from_rotvec(self._robot_state().pose[3:6]).as_matrix()
         dlg = CalibrationParametersDialog(
-            self.wrench_processor.settings,
-            self.wrench_processor.cog,
-            R_base_from_lc=R_bt @ config.R_LC_TO_TCP,
+            self.compensation.settings,
+            self.compensation.cog,
+            R_base_from_lc=R_bt @ self.compensation.R_lc_to_tcp,
             parent=self,
         )
         dlg.settings_applied.connect(self._set_calib_settings)
         dlg.exec()
 
     def _set_calib_settings(self, settings):
-        self.wrench_processor.settings = settings
+        self._update_compensation(settings=settings)
 
     def _on_inertia_requested(self):
         QMessageBox.warning(
@@ -522,9 +525,13 @@ class MainWindow(QMainWindow):
             "Fin de la mesure",
         )
 
-    def _on_calibration_data(self, b_f, w, b_t, r):
+    def _on_calibration_data(self, result):
         if not self.calibration_a_vide_faite:
-            self.wrench_processor.empty = GravityModel(b_f, w, b_t, r)
+            # Nouvelle calibration : la compensation précédente mélangerait
+            # l'ancien objet et la nouvelle passe à vide ; elle reprend à la fin.
+            self._update_compensation(
+                R_lc_to_tcp=result.R_lc_to_tcp, empty=result.model, payload=None, active=False
+            )
             self.calibration_a_vide_faite = True
             QMessageBox.warning(
                 self,
@@ -536,27 +543,43 @@ class MainWindow(QMainWindow):
             self.calib.second_pass = True
             self._start_sequence(self.calib, loadcell=True)
         else:
-            self.wrench_processor.payload = GravityModel(b_f, w, b_t, r)
+            self._update_compensation(payload=result.model)
             self._on_loadcell_calibrated()
 
     def _on_loadcell_record_toggled(self, enabled, path):
+        """Le fichier est ouvert ici (erreur affichée tout de suite), puis écrit
+        et fermé par le thread loadcell."""
+        worker = self.loadcell_worker
         if enabled:
             try:
-                self.recorder = CsvRecorder.open(path)
-
+                recorder = CsvRecorder.open(path)
             except Exception as e:
                 QMessageBox.warning(
                     self, "Enregistrement CSV", f"Impossible d'ouvrir le fichier : {e}"
                 )
-                self.loadcell_page.record_btn.setChecked(False)
+                self._reset_record_button()
+                return
+            if worker is None or not worker.start_recording(recorder):
+                recorder.close()
+                QMessageBox.warning(self, "Enregistrement CSV", "Loadcell non connectée.")
+                self._reset_record_button()
                 return
             self.recording = True
 
         else:
+            if self.recording and worker is not None:
+                worker.stop_recording()
             self.recording = False
-            if self.recorder:
-                self.recorder.close()
-            self.recorder = None
+
+    def _stop_recording_ui(self):
+        """Arrête l'enregistrement en cours en remettant la page dans son état."""
+        if self.recording:
+            self._reset_record_button()
+
+    def _reset_record_button(self):
+        # setChecked n'émet pas clicked : la page doit aussi remettre son texte
+        self.loadcell_page.record_btn.setChecked(False)
+        self.loadcell_page._on_record_toggled(False)
 
     # --- SURVEILLANCE CONNEXION ---
 
@@ -622,9 +645,7 @@ class MainWindow(QMainWindow):
                 t.wait(2000)
 
         # 2) Arrêter l'enregistrement CSV en cours
-        if self.recording:
-            self.loadcell_page.record_btn.setChecked(False)
-            self.loadcell_page._on_record_toggled(False)
+        self._stop_recording_ui()
 
         # 3) Arrêter les workers RTDE et fermer l'interface de contrôle
         if self.connect_worker and self.connect_worker.isRunning():
@@ -840,10 +861,8 @@ class MainWindow(QMainWindow):
             except Exception as e:
                 print(f"Déconnexion impossible : {e}")
 
+        # Ferme aussi le fichier CSV en cours, sur le thread loadcell
         if self.loadcell_worker and self.loadcell_worker.isRunning():
             self.loadcell_worker.stop_polling()
-
-        if self.recorder:
-            self.recorder.close()
 
         event.accept()

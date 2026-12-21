@@ -15,6 +15,8 @@ données robot ou un mouvement trop long arrêtent la séquence avec une erreur
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
 from .calibration import estimer_biais_et_gravite
+from .compensation import CalibrationResult
+from .compensation import GravityModel
 from .config import ACCELERATION
 from .config import Calibration_point
 from .config import DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S
@@ -204,7 +206,7 @@ class AeroMesure(RobotSequence):
 
 
 class LoadcellTare(RobotSequence):
-    Calibration_Data = pyqtSignal(object, object, object, object)
+    Calibration_Data = pyqtSignal(object)  # CalibrationResult
 
     SETTLE_MS = 300  # vibrations résiduelles après l'arrêt, avant de lire la loadcell
 
@@ -212,10 +214,12 @@ class LoadcellTare(RobotSequence):
         super().__init__(rtde_c, lock, robot_state, parent)
         # () -> tuple | None : dernière lecture brute de la loadcell
         self.loadcell_reading = loadcell_reading
-        self.Calibration_Done = []
         self.LoadCell_Data = []
         self.TCP_horientation = []
         self.second_pass = False
+        # Identifiés par la passe à vide, utilisés par la passe avec l'objet
+        self.R_lc_to_tcp = None
+        self.empty = None  # GravityModel
 
     def run_sequence(self):
         if not self.wait_for_robot_data():
@@ -257,16 +261,15 @@ class LoadcellTare(RobotSequence):
     def _run_empty(self):
         if not self._measure_poses():
             return
-        config.R_LC_TO_TCP = self.calc_R_LC_TO_TCP(
-            self.LoadCell_Data, self.TCP_horientation
+        self.R_lc_to_tcp = self.calc_R_LC_TO_TCP(self.LoadCell_Data, self.TCP_horientation)
+        self.empty = GravityModel(
+            *estimer_biais_et_gravite(self.LoadCell_Data, self.TCP_horientation, self.R_lc_to_tcp)
         )
-        print(config.R_LC_TO_TCP)
-        self.b_f, self.w, self.b_t, self.r = estimer_biais_et_gravite(
-            self.LoadCell_Data, self.TCP_horientation
-        )
-        self.Calibration_Data.emit(self.b_f, self.w, self.b_t, self.r)
+        self.Calibration_Data.emit(CalibrationResult(self.R_lc_to_tcp, self.empty))
 
     def _run_with_object(self):
+        if self.empty is None:
+            raise SequenceError("Passe avec l'objet demandée sans passe à vide.")
         if not self._measure_poses():
             return
         # Retire la contribution de la passe à vide de chaque lecture
@@ -274,17 +277,19 @@ class LoadcellTare(RobotSequence):
             self.Data_transformation(reading, rotvec)
             for reading, rotvec in zip(self.LoadCell_Data, self.TCP_horientation)
         ]
-        self.b_f, self.w, self.b_t, self.r = estimer_biais_et_gravite(
-            self.LoadCell_Data, self.TCP_horientation
+        payload = GravityModel(
+            *estimer_biais_et_gravite(self.LoadCell_Data, self.TCP_horientation, self.R_lc_to_tcp)
         )
-        self.Calibration_Data.emit(self.b_f, self.w, self.b_t, self.r)
+        self.Calibration_Data.emit(CalibrationResult(self.R_lc_to_tcp, payload))
 
     def Data_transformation(self, reading, rotvec):
+        """Lecture moins le modèle de la passe à vide, dans le repère loadcell."""
+        e = self.empty
         R_bt = R.from_rotvec(rotvec).as_matrix()
-        g = config.R_LC_TO_TCP.T @ R_bt.T @ self.w
-        F = np.array(reading[:3]) - self.b_f - g
-        M = np.array(reading[3:6]) - self.b_t - np.cross(self.r, g)
-        return np.concatenate([F, M])  # dans le repère loadcell
+        g = self.R_lc_to_tcp.T @ R_bt.T @ e.w
+        F = np.array(reading[:3]) - e.b_f - g
+        M = np.array(reading[3:6]) - e.b_t - np.cross(e.r, g)
+        return np.concatenate([F, M])
 
     def calc_R_LC_TO_TCP(self, lectures, rotvecs):
         F = np.asarray(lectures, float)[:, :3]

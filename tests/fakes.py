@@ -12,6 +12,7 @@ signaux émis, données collectées.
 """
 
 from dataclasses import dataclass
+from ur5_plateform.loadcell_processing import WrenchState
 from ur5_plateform.robot_state import RobotState
 import numpy as np
 import threading
@@ -251,7 +252,6 @@ class SequenceHarness:
 # --- Workers Qt (sans thread) pour brancher MainWindow ---
 
 from PyQt6.QtCore import QObject  # noqa: E402
-from PyQt6.QtCore import pyqtSignal  # noqa: E402
 
 
 class FakeReceiveWorker(QObject):
@@ -261,6 +261,26 @@ class FakeReceiveWorker(QObject):
 
 
 class FakeLoadcellWorker(QObject):
-    """Porte le signal de LoadcellWorker ; émis à la main par les tests."""
+    """Comme LoadcellWorker vu par MainWindow : `latest` et `compensation`
+    posés à la main, demandes d'enregistrement notées."""
 
-    reading_updated = pyqtSignal(tuple)
+    def __init__(self):
+        super().__init__()
+        self.latest = None  # WrenchState
+        self.compensation = None
+        self.high_frequency = False
+        self.recording_requests = []  # CsvRecorder, ou None pour un arrêt
+
+    def publish(self, raw, wrench=None, t=0.0):
+        n = self.latest.n + 1 if self.latest is not None else 1
+        self.latest = WrenchState(t, n, n, tuple(raw), tuple(wrench if wrench is not None else raw))
+
+    def start_recording(self, recorder):
+        self.recording_requests.append(recorder)
+        return True
+
+    def stop_recording(self):
+        self.recording_requests.append(None)
+
+    def isRunning(self):
+        return False

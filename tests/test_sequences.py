@@ -90,12 +90,13 @@ def test_calibration_empty_pass_moves_and_identifies(calib, rng):
     )
     assert_never_preempts(robot)
     assert len(results) == 1
-    b_f, w, b_t, r = results[0]
-    assert_allclose(config.R_LC_TO_TCP, R_true, atol=1e-9)
-    assert_allclose(b_f, EMPTY["b_f"], atol=1e-9)
-    assert_allclose(w, EMPTY["w"], atol=1e-9)
-    assert_allclose(b_t, EMPTY["b_t"], atol=1e-9)
-    assert_allclose(r, EMPTY["r"], atol=1e-9)
+    (result,) = results[0]
+    assert_allclose(result.R_lc_to_tcp, R_true, atol=1e-9)
+    m = result.model
+    assert_allclose(m.b_f, EMPTY["b_f"], atol=1e-9)
+    assert_allclose(m.w, EMPTY["w"], atol=1e-9)
+    assert_allclose(m.b_t, EMPTY["b_t"], atol=1e-9)
+    assert_allclose(m.r, EMPTY["r"], atol=1e-9)
 
 
 def test_calibration_two_passes_identify_payload(calib, rng):
@@ -112,11 +113,26 @@ def test_calibration_two_passes_identify_payload(calib, rng):
     assert len(robot.commands) == 2 * len(config.Calibration_point)
     assert_never_preempts(robot)
     assert len(results) == 2
-    b_f2, w2, b_t2, r2 = results[1]
-    assert_allclose(w2, PAYLOAD["w"], atol=1e-9)
-    assert_allclose(b_f2, 0, atol=1e-9)
-    assert_allclose(b_t2, 0, atol=1e-9)
-    assert_allclose(r2, PAYLOAD["r"], atol=1e-9)
+    (first,), (second,) = results
+    assert second.R_lc_to_tcp is first.R_lc_to_tcp  # identifiée par la passe à vide
+    m = second.model
+    assert_allclose(m.w, PAYLOAD["w"], atol=1e-9)
+    assert_allclose(m.b_f, 0, atol=1e-9)
+    assert_allclose(m.b_t, 0, atol=1e-9)
+    assert_allclose(m.r, PAYLOAD["r"], atol=1e-9)
+
+
+def test_calibration_second_pass_without_empty_pass_fails(qapp):
+    robot = FakeRobot()
+    seq = LoadcellTare(robot, robot.lock)
+    results = collect(seq.Calibration_Data)
+    harness = SequenceHarness(seq, robot)
+    seq.second_pass = True
+
+    harness.run()
+
+    assert robot.commands == [] and results == []
+    assert len(harness.failures) == 1
 
 
 def test_calibration_interrupt_stops_moving(calib):
@@ -456,7 +472,7 @@ def test_waits_for_moves_that_start_late(qapp, sweep, name, rng):
     assert len(robot.motion_ends) == len(robot.commands)
     assert len(done) == 1
     if name == "calibration":  # lectures prises robot stabilisé
-        assert_allclose(config.R_LC_TO_TCP, R_true, atol=1e-9)
+        assert_allclose(done[0][0].R_lc_to_tcp, R_true, atol=1e-9)
 
 @pytest.mark.parametrize("name", ["calibration", "inertia"])
 def test_next_move_waits_until_robot_is_steady(qapp, sweep, name):

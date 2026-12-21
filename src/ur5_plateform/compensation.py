@@ -7,12 +7,13 @@ Repères :
   - loadcell (LC) : repère de mesure du capteur
   - TCP           : repère outil du robot
   - base          : repère de la base du robot
-R_lc_to_tcp : matrice LC -> TCP (config.R_LC_TO_TCP)
+R_lc_to_tcp : matrice LC -> TCP (identifiée par la calibration)
 R_bt        : matrice TCP -> base (à partir du rotvec de la pose)
 """
 
 from dataclasses import dataclass
 from dataclasses import field
+from .config import DEFAULT_R_LC_TO_TCP
 from scipy.spatial.transform import Rotation as R
 import numpy as np
 
@@ -53,6 +54,33 @@ class CalibrationSettings:
 
     def add_offsets(self, wrench):
         return np.asarray(wrench, float) + self.offsets
+
+
+@dataclass(frozen=True, eq=False)
+class CalibrationResult:
+    """Résultat d'une passe de calibration (LoadcellTare.Calibration_Data)."""
+
+    R_lc_to_tcp: np.ndarray  # rotation loadcell -> TCP utilisée pour l'identification
+    model: GravityModel
+
+
+@dataclass(frozen=True, eq=False)
+class CompensationConfig:
+    """Tout ce que la compensation lit, en un seul objet immuable.
+
+    Le thread GUI en construit un nouveau (dataclasses.replace) et le
+    remplace en bloc : le thread loadcell ne voit jamais une calibration à
+    moitié mise à jour.
+    """
+
+    R_lc_to_tcp: np.ndarray = field(default_factory=lambda: DEFAULT_R_LC_TO_TCP.copy())
+    empty: GravityModel = None  # calibration à vide
+    payload: GravityModel = None  # calibration avec l'objet
+    cog: np.ndarray = None  # centre de masse de l'objet, repère loadcell (m)
+    settings: CalibrationSettings = field(default_factory=CalibrationSettings)
+    # Activée à la fin de la calibration (ancienne « tare », qui ne servait
+    # que d'indicateur) ; avant, la lecture brute passe telle quelle.
+    active: bool = False
 
 
 def rotation_tcp_to_base(rotvec):

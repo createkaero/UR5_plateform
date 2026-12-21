@@ -82,7 +82,7 @@ def test_accepts_tuple_reading_and_list_pose():
     out = compensate_wrench(
         reading,
         rotation_tcp_to_base(pose[3:6]),
-        config.R_LC_TO_TCP,
+        config.DEFAULT_R_LC_TO_TCP,
         EMPTY,
         PAYLOAD,
         np.zeros(3),
@@ -186,23 +186,23 @@ def test_default_settings_are_independent():
     assert b.offsets[0] == 0.0
 
 
-# --- Branchement dans WrenchProcessor (anciennement MainWindow._compensate) ---
+# --- Branchement dans loadcell_processing (anciennement MainWindow._compensate) ---
 
 
-def test_wrench_processor_compensate_matches_legacy(rng):
-    from ur5_plateform.loadcell_processing import WrenchProcessor
+def test_compensate_with_config_matches_legacy(rng):
+    from ur5_plateform.compensation import CompensationConfig
+    from ur5_plateform.loadcell_processing import compensate
 
     pose = [0.2, 0.127, 0.798, 0.3, -0.5, 0.2]
     cog = np.array([0.006, -0.01, 0.06])
-    p = WrenchProcessor()
-    p.settings = CalibrationSettings(ref_mode="cog")
-    p.empty, p.payload, p.cog = EMPTY, PAYLOAD, cog
+    Rlc = config.DEFAULT_R_LC_TO_TCP
+    cfg = CompensationConfig(
+        empty=EMPTY, payload=PAYLOAD, cog=cog, settings=CalibrationSettings(ref_mode="cog")
+    )
     reading = tuple(rng.normal(scale=10, size=6))
 
-    out = p.compensate(reading, pose)
+    out = compensate(reading, pose, cfg)
 
-    expected = legacy_compensate(
-        reading, pose, config.R_LC_TO_TCP, EMPTY, PAYLOAD, config.R_LC_TO_TCP @ cog
-    )
+    expected = legacy_compensate(reading, pose, Rlc, EMPTY, PAYLOAD, Rlc @ cog)
     assert isinstance(out, tuple) and len(out) == 6
     assert_allclose(out, expected, rtol=1e-12, atol=1e-12)

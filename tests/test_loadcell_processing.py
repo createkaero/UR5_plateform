@@ -3,18 +3,21 @@
 from conftest import random_rotation
 from numpy.testing import assert_allclose
 from scipy.spatial.transform import Rotation as R
-from types import SimpleNamespace
 from ur5_plateform import analyses
 from ur5_plateform import config
 from ur5_plateform.compensation import CalibrationSettings
+from ur5_plateform.compensation import CompensationConfig
 from ur5_plateform.compensation import GravityModel
 from ur5_plateform.loadcell_processing import CSV_HEADER
 from ur5_plateform.loadcell_processing import CsvRecorder
 from ur5_plateform.loadcell_processing import FirstOrderLowPass
 from ur5_plateform.loadcell_processing import TrailHistory
-from ur5_plateform.loadcell_processing import WrenchProcessor
+from ur5_plateform.loadcell_processing import compensate
+from ur5_plateform.loadcell_processing import process
+from ur5_plateform.m8128 import Frame
 from ur5_plateform.robot_state import RobotState
 import csv
+import dataclasses
 import io
 import math
 import numpy as np
@@ -81,7 +84,7 @@ class LegacyMainWindow:
 
     def _compensate(self, reading):
         reading = np.asarray(reading, dtype=float)
-        Rlc = config.R_LC_TO_TCP
+        Rlc = config.DEFAULT_R_LC_TO_TCP
         R_bt = R.from_rotvec(self.pose[3:6]).as_matrix()
         r_ref = self.calib_settings.reference_point_tcp(self.cog_measured, Rlc, R_bt)
         F = Rlc @ reading[:3]
@@ -111,39 +114,48 @@ class LegacyMainWindow:
         self.recording = True
 
 
-class NewMainWindowPath:
-    """Même interface, branchée sur le vrai MainWindow._on_loadcell_reading."""
+class NewWorkerPath:
+    """Même interface, branchée sur le vrai traitement par échantillon du
+    thread loadcell (LoadcellWorker._handle_sample)."""
 
     def __init__(self, clock, monkeypatch):
-        from ur5_plateform.ui import main_window
+        from ur5_plateform import loadcell
 
-        monkeypatch.setattr(main_window.time, "perf_counter_ns", clock)
-        self._handler = main_window.MainWindow._on_loadcell_reading
-        self._tare = main_window.MainWindow._on_loadcell_tare_requested
-        self.win = SimpleNamespace(
-            pose=[0, 0, 0, 0, 0, 0],
-            speed=[0, 0, 0, 0, 0, 0],
-            recording=False,
-            recorder=None,
-            high_frequency=False,
-            wrench_processor=WrenchProcessor(),
-            _latest_tared=None,
-            statusBar=lambda: SimpleNamespace(showMessage=lambda msg: None),
+        monkeypatch.setattr(loadcell.time, "perf_counter_ns", clock)
+        self.pose = [0, 0, 0, 0, 0, 0]
+        self.speed = [0, 0, 0, 0, 0, 0]
+        self.worker = loadcell.LoadcellWorker(
+            "host",
+            0,
+            robot_state=lambda: RobotState(0.0, tuple(self.pose), (0.0,) * 6, tuple(self.speed)),
         )
-        # MainWindow lit l'état robot publié par le worker de réception
-        self.win._robot_state = lambda: RobotState(
-            0.0, tuple(self.win.pose), (0.0,) * 6, tuple(self.win.speed)
-        )
+        self._seq = 0
+
+    @property
+    def high_frequency(self):
+        return self.worker.high_frequency
+
+    @high_frequency.setter
+    def high_frequency(self, value):
+        self.worker.high_frequency = value
 
     def _on_loadcell_reading(self, reading):
-        self._handler(self.win, reading)
+        self._seq += 1
+        self.worker._handle_sample(self._seq / 1000, Frame(self._seq, reading))
+
+    @property
+    def _latest_tared(self):
+        return self.worker.latest.wrench
 
     def _on_loadcell_tare_requested(self):
-        self._tare(self.win)
+        self.update(active=True)
+
+    def update(self, **changes):
+        self.worker.compensation = dataclasses.replace(self.worker.compensation, **changes)
 
     def start_recording(self, file):
-        self.win.recorder = CsvRecorder(file)
-        self.win.recording = True
+        assert self.worker.start_recording(CsvRecorder(file))
+        self.worker._apply_recorder_requests()  # comme entre deux lectures du socket
 
 
 def run_scenario(path, rng):
@@ -154,7 +166,7 @@ def run_scenario(path, rng):
         for _ in range(n):
             reading = tuple(float(v) for v in rng.normal(scale=10, size=6))
             path._on_loadcell_reading(reading)
-            outputs.append(path_latest(path))
+            outputs.append(path._latest_tared)
 
     feed(5)  # avant calibration : lectures brutes
     settings = CalibrationSettings(offsets=rng.normal(size=6))
@@ -163,7 +175,8 @@ def run_scenario(path, rng):
     set_calibration(path, empty=EMPTY, payload=PAYLOAD, cog=PAYLOAD.r)
     path._on_loadcell_tare_requested()
     for _ in range(20):  # compensation, le robot bouge
-        set_pose(path, [*rng.normal(size=3), *rng.normal(size=3)], rng.normal(size=6))
+        path.pose = [*rng.normal(size=3), *rng.normal(size=3)]
+        path.speed = rng.normal(size=6)
         feed(3)
     for mode in ("loadcell", "custom"):
         set_calibration(
@@ -173,22 +186,12 @@ def run_scenario(path, rng):
     return outputs
 
 
-def path_latest(path):
-    return path.win._latest_tared if hasattr(path, "win") else path._latest_tared
-
-
-def set_pose(path, pose, speed):
-    target = path.win if hasattr(path, "win") else path
-    target.pose, target.speed = pose, speed
-
-
 def set_calibration(path, settings=None, empty=None, payload=None, cog=None):
-    if hasattr(path, "win"):
-        p = path.win.wrench_processor
+    if isinstance(path, NewWorkerPath):
         if settings is not None:
-            p.settings = settings
+            path.update(settings=settings)
         if empty is not None:
-            p.empty, p.payload, p.cog = empty, payload, cog
+            path.update(empty=empty, payload=payload, cog=cog)
     else:
         if settings is not None:
             path.calib_settings = settings
@@ -213,15 +216,15 @@ def make_clock(steps_ns):
 
 
 @pytest.mark.parametrize("high_frequency", [False, True])
-def test_main_window_reading_path_matches_legacy(monkeypatch, high_frequency):
+def test_worker_reading_path_matches_legacy(monkeypatch, high_frequency):
     steps = [2_500_000, 4_000_000, 12_000_000, 1_000_000, 10_000_000]
     old = LegacyMainWindow(make_clock(steps))
-    new = NewMainWindowPath(make_clock(steps), monkeypatch)
+    new = NewWorkerPath(make_clock(steps), monkeypatch)
     old_csv, new_csv = io.StringIO(), io.StringIO()
     old.start_recording(old_csv)
     new.start_recording(new_csv)
     old.high_frequency = high_frequency
-    new.win.high_frequency = high_frequency
+    new.high_frequency = high_frequency
 
     old_out = run_scenario(old, np.random.default_rng(7))
     new_out = run_scenario(new, np.random.default_rng(7))
@@ -231,66 +234,55 @@ def test_main_window_reading_path_matches_legacy(monkeypatch, high_frequency):
     assert new_csv.getvalue().count("\n") > 10  # le scénario écrit bien des lignes
 
 
-# --- WrenchProcessor ---
+# --- process / compensate ---
 
 
-def test_raw_reading_passes_through_before_tare():
-    p = WrenchProcessor()
-    out = p.process((1.0, 2.0, 3.0, 4.0, 5.0, 6.0), [0, 0, 0, 0.1, 0.2, 0.3])
+def test_raw_reading_passes_through_before_activation():
+    out = process((1.0, 2.0, 3.0, 4.0, 5.0, 6.0), [0, 0, 0, 0.1, 0.2, 0.3], CompensationConfig())
     assert out == (1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     assert isinstance(out, tuple)
+    assert all(type(v) is float for v in out)
 
 
-def test_offsets_added_before_tare():
-    p = WrenchProcessor()
-    p.settings = CalibrationSettings(offsets=np.arange(6.0))
-    out = p.process((1.0,) * 6, [0] * 6)
+def test_offsets_added_before_activation():
+    cfg = CompensationConfig(settings=CalibrationSettings(offsets=np.arange(6.0)))
+    out = process((1.0,) * 6, [0] * 6, cfg)
     assert_allclose(out, np.arange(6.0) + 1)
 
 
-def test_tare_without_reading_does_nothing():
-    p = WrenchProcessor()
-    assert p.tare_from_last_reading() is False
-    assert not p.compensation_active
-
-
-def test_tare_activates_compensation(rng):
-    p = WrenchProcessor()
-    p.empty, p.payload, p.cog = EMPTY, PAYLOAD, PAYLOAD.r
+def test_active_config_compensates(rng):
+    cfg = CompensationConfig(empty=EMPTY, payload=PAYLOAD, cog=PAYLOAD.r)
     pose = [0.2, 0.1, 0.8, 0.3, -0.2, 0.1]
     reading = tuple(rng.normal(size=6))
 
-    raw = p.process(reading, pose)
-    assert p.tare_from_last_reading() is True
-    compensated = p.process(reading, pose)
+    raw = process(reading, pose, cfg)
+    compensated = process(reading, pose, dataclasses.replace(cfg, active=True))
 
     assert raw == reading
-    assert p.compensation_active
-    assert_allclose(compensated, p.compensate(reading, pose))
+    assert_allclose(compensated, compensate(reading, pose, cfg))
     assert not np.allclose(compensated, reading)
 
 
-def test_tare_on_all_zero_reading_keeps_compensation_off():
-    """Comportement hérité : la « tare » ne sert que d'indicateur non nul."""
-    p = WrenchProcessor()
-    p.process((0.0,) * 6, [0] * 6)
-    p.tare_from_last_reading()
-    assert not p.compensation_active
-
-
-def test_compensation_uses_current_R_LC_TO_TCP(rng):
-    """La calibration remplace config.R_LC_TO_TCP : le processeur doit suivre."""
-    p = WrenchProcessor()
-    p.empty, p.payload = EMPTY, PAYLOAD
+def test_compensation_uses_the_config_rotation(rng):
+    """La rotation vient de la calibration, plus d'un global modifié en place."""
+    cfg = CompensationConfig(empty=EMPTY, payload=PAYLOAD, active=True)
     pose = [0, 0, 0, 0.3, -0.2, 0.1]
     reading = tuple(rng.normal(size=6))
 
-    before = p.compensate(reading, pose)
-    config.R_LC_TO_TCP = random_rotation(rng)
-    after = p.compensate(reading, pose)
+    before = compensate(reading, pose, cfg)
+    after = compensate(reading, pose, dataclasses.replace(cfg, R_lc_to_tcp=random_rotation(rng)))
 
     assert not np.allclose(before, after)
+    assert_allclose(cfg.R_lc_to_tcp, config.DEFAULT_R_LC_TO_TCP)
 
+
+def test_config_is_immutable_and_defaults_are_not_shared():
+    a, b = CompensationConfig(), CompensationConfig()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        a.active = True
+    a.R_lc_to_tcp[0, 0] = 5.0
+    assert b.R_lc_to_tcp[0, 0] != 5.0
+    assert config.DEFAULT_R_LC_TO_TCP[0, 0] != 5.0
 
 # --- CsvRecorder ---
 

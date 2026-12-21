@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–4 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–5 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -432,20 +432,35 @@ stays: no data for 2 s ends the connection with `connection_failed`.
 - `WrenchState` fields: `t` device time (2.4), `seq` PackageNo, `n` samples
   received since connect, `raw` the decoded frame, `raw_mean` the mean of the
   last 1000 raw samples (`None` until 1000 have arrived), `wrench` the
-  processed value shown and recorded.
+  processed value shown and recorded. (`raw_mean` and the running mean below
+  arrive with merge 7, which is the only user.)
 - The running mean is a fixed `(1000, 6)` numpy ring buffer plus a running sum,
   fully re-summed every 1000 samples so rounding errors cannot accumulate. It
   lives on the loadcell thread only; readers get the value through the
   immutable snapshot, so no buffer is shared between threads.
 - **`CompensationConfig`** (immutable): `R_lc_to_tcp`, `empty`, `payload`, `cog`,
   `settings`, `active`. The GUI builds a new one and swaps it in whole
-  (`worker.set_config(cfg)`), so the worker never sees a partly updated
-  calibration. The calibration result carries its `R_lc_to_tcp`, which removes
-  the mutable global `config.R_LC_TO_TCP`.
-- Recording: `start_recording(path)` / `stop_recording()` hand the request to
-  the worker. The file is opened, written and closed only on the worker thread.
-  Each row pairs the sample with the latest robot state when the sample is
-  processed.
+  (`MainWindow._update_compensation(**changes)` builds it with
+  `dataclasses.replace` and assigns `worker.compensation`), so the worker never
+  sees a partly updated calibration. Each calibration pass emits a
+  `CalibrationResult(R_lc_to_tcp, model)`; the rotation identified by the empty
+  pass is used by the payload pass and stored in the config, which removes the
+  mutable global `config.R_LC_TO_TCP` (now the constant `DEFAULT_R_LC_TO_TCP`,
+  used before the first calibration; a test fixture checks it is never
+  modified). `estimer_biais_et_gravite` takes the rotation as an argument.
+- Starting a new calibration suspends the compensation (`active=False`,
+  `payload=None`) when the empty pass completes, and the end of the payload
+  pass reactivates it. Before, the new empty model was mixed with the previous
+  payload model in between.
+- Recording: `start_recording(recorder)` / `stop_recording()` hand the request
+  to the worker under a lock; the worker applies requests between two socket
+  reads and on exit. The file is **opened on the GUI thread**, so an error
+  (bad path, permissions) is shown at once, then written and closed only on the
+  worker thread. Once `run()` has ended, `start_recording` returns False and
+  the window shows "Loadcell non connectée". A loadcell failure or a reconnect
+  also ends the recording in the UI (before, the file stayed open with no
+  rows). Each row pairs the sample with the latest robot state when the
+  sample is processed.
 - **CSV timestamps (decides Q4).** Today `timestamp` is `perf_counter_ns()`
   taken when the GUI thread processes the sample, so it is late and jittery
   when the event queue backs up. New columns:

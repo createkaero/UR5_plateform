@@ -1,7 +1,6 @@
 """Estimation des biais, de la gravité et du centre de masse."""
 
 from scipy.spatial.transform import Rotation as R
-from . import config
 import numpy as np
 
 
@@ -10,17 +9,18 @@ def skew(v):
 
 
 # --- MAIN ---
-def estimer_biais_et_gravite(lectures, rotvecs):
+def estimer_biais_et_gravite(lectures, rotvecs, R_lc_to_tcp):
     """
-    lectures : liste de [Fx, Fy, Fz, Mx, My, Mz] statiques (repère loadcell)
-    rotvecs  : liste de pose[3:6] correspondantes
+    lectures    : liste de [Fx, Fy, Fz, Mx, My, Mz] statiques (repère loadcell)
+    rotvecs     : liste de pose[3:6] correspondantes
+    R_lc_to_tcp : rotation loadcell -> TCP (identifiée par la 1re passe)
     Retourne b_f, w (repère base), b_t, r (centre de masse, repère loadcell)
     """
     # --- Forces : f = b_f + M w ---
     A, y, Ms = [], [], []
     for f, rv in zip(lectures, rotvecs):
         R_bt = R.from_rotvec(rv).as_matrix()
-        M = config.R_LC_TO_TCP.T @ R_bt.T
+        M = R_lc_to_tcp.T @ R_bt.T
         Ms.append(M)
         A.append(np.hstack([np.eye(3), M]))
         y.append(np.asarray(f[:3], dtype=float))

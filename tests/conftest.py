@@ -20,11 +20,11 @@ def qapp():
 
 
 @pytest.fixture(autouse=True)
-def restore_config():
-    """La calibration modifie config.R_LC_TO_TCP en place : on le restaure."""
-    saved = config.R_LC_TO_TCP.copy()
+def default_rotation_never_modified():
+    """La calibration produit sa propre rotation : la valeur par défaut est constante."""
+    saved = config.DEFAULT_R_LC_TO_TCP.copy()
     yield
-    config.R_LC_TO_TCP = saved
+    assert np.array_equal(config.DEFAULT_R_LC_TO_TCP, saved), "DEFAULT_R_LC_TO_TCP modifié"
 
 
 @pytest.fixture
