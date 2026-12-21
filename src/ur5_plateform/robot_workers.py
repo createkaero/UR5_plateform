@@ -4,6 +4,7 @@ from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
 import rtde_control
 import rtde_receive
+import time
 
 
 # --- THREAD DE CONNEXION RTDE CONTROL ---
@@ -53,10 +54,21 @@ class ConnectWorker(QThread):
 
 
 class RTDEReceiveWorker(QThread):
+    """Publie l'état du robot une fois par nouveau paquet RTDE.
+
+    Les get*() de ur_rtde renvoient le dernier paquet reçu sans attendre :
+    la boucle se cale donc sur l'horodatage contrôleur (getTimestamp) et ne
+    publie que lorsqu'il change, soit au plus 500 fois par seconde sur un
+    UR5e. Entre deux paquets, time.sleep libère le GIL pour les autres
+    threads (GUI, loadcell).
+    """
+
     data_updated = pyqtSignal(object, object, object)
     connection_failed = pyqtSignal(str)
     connection_lost = pyqtSignal(str)
     # connected_ok = pyqtSignal(object)
+
+    IDLE_SLEEP_S = 0.001  # < 2 ms, la période RTDE à 500 Hz
 
     def __init__(self, robot_ip, parent=None):
         super().__init__(parent)
@@ -75,14 +87,19 @@ class RTDEReceiveWorker(QThread):
             self.connection_failed.emit(str(e))
             return
 
+        last_timestamp = None
         while self.running:
             try:
+                if not self.rtde_r.isConnected():
+                    raise ConnectionError("Connexion perdue avec le robot.")
+                timestamp = self.rtde_r.getTimestamp()
+                if timestamp == last_timestamp:
+                    time.sleep(self.IDLE_SLEEP_S)
+                    continue
+                last_timestamp = timestamp
                 pose = self.rtde_r.getActualTCPPose()
                 joints = self.rtde_r.getActualQ()
                 speed = self.rtde_r.getActualTCPSpeed()
-                connected = self.rtde_r.isConnected()
-                if not connected:
-                    raise ConnectionError("Connexion perdue avec le robot.")
                 self.data_updated.emit(pose, joints, speed)
 
             except Exception as e:

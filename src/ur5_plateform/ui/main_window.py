@@ -56,6 +56,8 @@ class MainWindow(QMainWindow):
         self.speed = [0, 0, 0, 0, 0, 0]
         self.joints = [0, 0, 0, 0, 0, 0]
         self.connection_lost = False
+        # Connexions (signal, slot) de chaque séquence en cours, voir _start_sequence
+        self._sequence_links = {}
 
         # Vérification légère de l'état de connexion
         self.health_timer = QTimer(self)
@@ -342,6 +344,50 @@ class MainWindow(QMainWindow):
 
         return R_relative.as_matrix()
 
+    # --- SÉQUENCES ---
+
+    def _start_sequence(self, seq, *, loadcell=False):
+        """Branche la séquence sur les données robot (et loadcell), puis la démarre.
+
+        Les slots on_tcp / on_reading d'une séquence s'exécutent sur le thread
+        GUI à chaque échantillon. Ils ne restent donc connectés que pendant
+        que la séquence tourne : avant, chaque séquence lancée restait
+        branchée jusqu'à la fermeture de l'application, et l'interface
+        ralentissait un peu plus à chaque calibration ou mesure.
+        """
+        if self.receive_worker is None or (loadcell and self.loadcell_worker is None):
+            # Sans données, la séquence ferait bouger le robot pour rien
+            QMessageBox.warning(
+                self, "Séquence", "Robot ou loadcell non connecté : séquence annulée."
+            )
+            return
+        self._disconnect_sequence(seq)  # redémarrage (2e passe de calibration)
+        links = [
+            (seq.finished, self._on_sequence_finished),
+            (self.receive_worker.data_updated, seq.on_tcp),
+        ]
+        if loadcell:
+            links.append((self.loadcell_worker.reading_updated, seq.on_reading))
+        for signal, slot in links:
+            signal.connect(slot)
+        self._sequence_links[seq] = links
+        seq.start()
+
+    def _on_sequence_finished(self):
+        seq = self.sender()
+        # La calibration redémarre le même thread pour sa 2e passe ; si la fin
+        # de la 1re passe est traitée après ce redémarrage, on garde tout.
+        # (QThread.isRunning() est déjà faux pendant l'émission de finished.)
+        if seq is not None and not seq.isRunning():
+            self._disconnect_sequence(seq)
+
+    def _disconnect_sequence(self, seq):
+        for signal, slot in self._sequence_links.pop(seq, []):
+            try:
+                signal.disconnect(slot)
+            except (TypeError, RuntimeError):
+                pass  # déjà déconnecté, ou worker détruit depuis
+
     def _on_loadcell_tare_requested(self):
         if self.wrench_processor.tare_from_last_reading():
             self.statusBar().showMessage("Loadcell tarée")
@@ -355,10 +401,8 @@ class MainWindow(QMainWindow):
         )
         self.calibration_a_vide_faite = False
         self.calib = LoadcellTare(self.rtde_c, self.rtde_lock, parent=self)
-        self.loadcell_worker.reading_updated.connect(self.calib.on_reading)
-        self.receive_worker.data_updated.connect(self.calib.on_tcp)
         self.calib.Calibration_Data.connect(self._on_calibration_data)
-        self.calib.start()
+        self._start_sequence(self.calib, loadcell=True)
 
     def _on_calibration_parameters_requested(self):
         R_bt = R.from_rotvec(self.pose[3:6]).as_matrix()
@@ -412,9 +456,8 @@ class MainWindow(QMainWindow):
             self.acceleration_cible,
             parent=self,
         )
-        self.receive_worker.data_updated.connect(self.inertia.on_tcp)
         self.inertia.inertia_done.connect(self._on_inertia_done)
-        self.inertia.start()
+        self._start_sequence(self.inertia)
 
     def _on_inertia_done(self):
         QMessageBox.warning(self, "LoadCell", "Fin de la séquence de mesure d'inertie")
@@ -429,8 +472,7 @@ class MainWindow(QMainWindow):
         self.type = 1
         self.aero = AeroMesure(self.type, self.rtde_c, self.rtde_lock, parent=self)
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
-        self.receive_worker.data_updated.connect(self.aero.on_tcp)
-        self.aero.start()
+        self._start_sequence(self.aero)
 
     def _on_roulis_requested(self):
         QMessageBox.warning(
@@ -442,8 +484,7 @@ class MainWindow(QMainWindow):
         self.type = 2
         self.aero = AeroMesure(self.type, self.rtde_c, self.rtde_lock, parent=self)
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
-        self.receive_worker.data_updated.connect(self.aero.on_tcp)
-        self.aero.start()
+        self._start_sequence(self.aero)
 
     def _on_Yaw_requested(self):
         QMessageBox.warning(
@@ -455,8 +496,7 @@ class MainWindow(QMainWindow):
         self.type = 3
         self.aero = AeroMesure(self.type, self.rtde_c, self.rtde_lock, parent=self)
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
-        self.receive_worker.data_updated.connect(self.aero.on_tcp)
-        self.aero.start()
+        self._start_sequence(self.aero)
 
     def _Mesure_Aero_Done(self):
         QMessageBox.warning(
@@ -477,7 +517,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "LoadCell", "Attention, le robot va bouger")
             self.calib.wait()
             self.calib.second_pass = True
-            self.calib.start()
+            self._start_sequence(self.calib, loadcell=True)
         else:
             self.wrench_processor.payload = GravityModel(b_f, w, b_t, r)
             self._on_loadcell_calibrated()

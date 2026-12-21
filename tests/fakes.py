@@ -180,3 +180,21 @@ class SequenceHarness:
         self._deliver_state()  # les données RTDE circulent déjà avant le démarrage
         self.seq.run()
         self.finished_at_ms = self.robot.t_ms
+
+
+# --- Workers Qt (sans thread) pour brancher MainWindow ---
+
+from PyQt6.QtCore import QObject  # noqa: E402
+from PyQt6.QtCore import pyqtSignal  # noqa: E402
+
+
+class FakeReceiveWorker(QObject):
+    """Porte le signal de RTDEReceiveWorker ; émis à la main par les tests."""
+
+    data_updated = pyqtSignal(object, object, object)
+
+
+class FakeLoadcellWorker(QObject):
+    """Porte le signal de LoadcellWorker ; émis à la main par les tests."""
+
+    reading_updated = pyqtSignal(tuple)

@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation not started · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merge 1 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -188,7 +188,7 @@ flowchart LR
     end
 
     subgraph RX["RTDE receive thread"]
-        RXLOOP["initPeriod / waitPeriod<br/>read pose, joints, speed"]
+        RXLOOP["on new getTimestamp():<br/>read pose, joints, speed"]
         RS[/"latest: RobotState<br/>(t, pose, joints, speed)"/]
         RXLOOP --> RS
     end
@@ -234,8 +234,13 @@ flowchart LR
 
 - New immutable `RobotState(timestamp, pose, joints, speed)`. `timestamp` is the
   local monotonic time at receipt, so readers can tell when data is **stale**.
-- `RTDEReceiveWorker.run()` paces itself with `rtde_r.initPeriod()` /
-  `rtde_r.waitPeriod(t)`, so one iteration per robot update, and publishes
+- `RTDEReceiveWorker.run()` paces itself on the controller timestamp: it reads
+  `rtde_r.getTimestamp()` and only reads and publishes the state when the
+  value has changed, i.e. once per new RTDE packet; otherwise it calls
+  `time.sleep(0.001)`, which releases the GIL (and has about 1 ms resolution
+  on Windows since Python 3.11). `initPeriod()` / `waitPeriod()` were
+  considered and rejected: their docs do not say whether they release the GIL
+  or busy-wait, and either would starve the other threads. It publishes
   `self.latest = RobotState(...)`. `data_updated` is removed;
   `connection_lost` / `connection_failed` stay.
 - `MainWindow.pose/speed/joints` and `_on_rtde_data` go away. The UI timer
@@ -514,7 +519,7 @@ The work is a series of **standalone merges into `main`**. Each one:
 | # | Merge | Depends on | Fixes | Hardware check |
 |---|---|---|---|---|
 | 0 | Commits already on `perf-issues`: tests, `compensation.py`, `loadcell_processing.py`, rotvec fix, fake-robot harness, this document | – | rotvec near π | quick smoke test: connect, jog, loadcell display, record |
-| 1 | **Quick relief**: pace `RTDEReceiveWorker` with `initPeriod` / `waitPeriod`; disconnect a sequence's `on_tcp` / `on_reading` when it finishes | 0 | most of the slowness (1.4 items 1 and 3) | jog, calibration, inertia; GUI stays responsive afterwards |
+| 1 | **Quick relief**: pace `RTDEReceiveWorker` on the controller timestamp (one publication per RTDE packet); disconnect a sequence's `on_tcp` / `on_reading` when it finishes | 0 | most of the slowness (1.4 items 1 and 3) | jog, calibration, inertia; GUI stays responsive afterwards |
 | 2 | `RobotState` published as `latest`; one 40 ms `ui_timer` replaces `gui_timer` and `interface_timer`; `MainWindow.pose/joints/speed` and `_on_rtde_data` removed. `data_updated` is still emitted (at the paced rate) for the sequences | 1 | – | jog page and trajectory page display, loadcell display |
 | 3 | Sequences take state sources; `wait_until_stopped` (async finished, `isSteady`, settle, 50 ms poll); `interruptible_sleep`; no start in teach mode; `data_updated` and `on_*` removed. The calibration's loadcell source is a temporary adapter on `MainWindow` (latest raw reading from `reading_updated`) | 2 | 1.4 item 2, bugs 1–5 | **robot moves**: full calibration (both passes), inertia, aero; interrupt each; refusal in freehand |
 | 4 | M8128 protocol: `M8128FrameParser`, `SequenceTracker`, SMPF query (write only on mismatch), STOP on disconnect. `reading_updated(tuple)` is unchanged, so nothing else notices | 0 | stream robustness, sample rate | connect / disconnect / reconnect; SMPF spelling and replies; `missed_packets_per_s` near 0 |

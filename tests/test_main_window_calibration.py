@@ -4,7 +4,11 @@ Vrai MainWindow dans un Qt sans fenêtre ; les boîtes de dialogue modales
 sont remplacées par un enregistreur et le robot par un faux rtde_c.
 """
 
+from fakes import FakeLoadcellWorker
+from fakes import FakeReceiveWorker
 from numpy.testing import assert_allclose
+from PyQt6.QtCore import QObject
+from PyQt6.QtCore import pyqtSignal
 from types import SimpleNamespace
 from ur5_plateform import config
 import numpy as np
@@ -24,8 +28,11 @@ PAYLOAD = (
 )
 
 
-class FakeCalibThread:
+class FakeCalibThread(QObject):
+    finished = pyqtSignal()
+
     def __init__(self):
+        super().__init__()
         self.calls = []
         self.second_pass = False
 
@@ -34,6 +41,15 @@ class FakeCalibThread:
 
     def start(self):
         self.calls.append(("start", self.second_pass))
+
+    def isRunning(self):
+        return False
+
+    def on_tcp(self, pose, joints, speed):
+        pass
+
+    def on_reading(self, data):
+        pass
 
 
 @pytest.fixture
@@ -50,6 +66,8 @@ def window(qapp, monkeypatch):
     win.rtde_c = SimpleNamespace(tcp_calls=[])
     win.rtde_c.setTcp = lambda pose: win.rtde_c.tcp_calls.append(list(pose))
     win.calib = FakeCalibThread()
+    win.receive_worker = FakeReceiveWorker()
+    win.loadcell_worker = FakeLoadcellWorker()
     win.wrench_processor.process((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), win.pose)
     yield win, messages
     win.rtde_c = None
