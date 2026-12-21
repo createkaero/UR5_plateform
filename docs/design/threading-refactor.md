@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–3 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–4 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -344,8 +344,15 @@ Reference: `docs/m8128.pdf` (M8128 User's Manual V2.1), sections 5.5, 5.8 and 6.
 
 On disconnect it sends `AT+GSD=STOP\r\n` before closing the socket.
 
-The rate is a constant, `LOADCELL_SAMPLE_RATE_HZ = 1000` in `config.py`
-(replaces `FS_LOADCELL`), not user-configurable for now.
+The rate is a constant, `LOADCELL_SAMPLE_RATE_HZ = 1000` in `config.py` (it
+replaces `LOADCELL_BUFSIZ` / `LOADCELL_POLL_MS`; `FS_LOADCELL` stays as an alias
+for the offline analyses), not user-configurable for now. Replies are read one
+byte at a time up to `\r\n`, so nothing after a reply is consumed; the worker
+records whether the rate had to be written (`sample_rate_written`).
+
+The protocol code lives in `m8128.py`, independent of Qt and of the socket (it
+only calls `sendall` / `recv` / `settimeout`); `tests/fake_m8128.py` is a
+loopback TCP fake of the box, used for end-to-end worker tests.
 
 To verify on the first hardware session:
 

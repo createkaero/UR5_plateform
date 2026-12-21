@@ -41,10 +41,12 @@ LOADCELL_HOST_DEFAULT = "192.168.88.108"
 LOADCELL_PORT_DEFAULT = 4008
 
 
-LOADCELL_BUFSIZ = 31
+# Fréquence d'échantillonnage imposée au M8128 à chaque connexion (Hz)
+LOADCELL_SAMPLE_RATE_HZ = 1000
 
 
-LOADCELL_POLL_MS = 1
+# Taille de lecture du socket loadcell (environ 130 trames de 31 octets)
+LOADCELL_RECV_BYTES = 4096
 
 
 AERO_STEP = 1
@@ -428,7 +430,7 @@ B_REF = 0.70  # envergure (m)
 # OUTILS COMMUNS
 # ============================================================
 
-FS_LOADCELL = 1000  # Hz
+FS_LOADCELL = LOADCELL_SAMPLE_RATE_HZ  # Hz, nom gardé pour les analyses
 
 
 CUTOFF_HZ = 5  # passe-bas loadcell (Hz)
