@@ -33,9 +33,14 @@ from .loadcell_page import LoadcellPage
 from .teach_tcp_page import TeachTCPPage
 from .trajectory_page import SuiviTrajectoire
 from .. import config
+from contextlib import contextmanager
 import dataclasses
 import numpy as np
 import threading
+
+class RobotBusy(Exception):
+    """rtde_lock pris trop longtemps par un autre thread (commande en cours)."""
+
 
 # --- FENÊTRE PRINCIPALE ---
 
@@ -575,25 +580,38 @@ class MainWindow(QMainWindow):
         self.loadcell_page.record_btn.setChecked(False)
         self.loadcell_page._on_record_toggled(False)
 
+    # --- ACCÈS À rtde_c DEPUIS LE THREAD GUI ---
+
+    # Attente maximale du verrou pour une action de l'utilisateur. Les autres
+    # threads ne le gardent que le temps d'un appel (mouvements asynchrones,
+    # attentes hors verrou) : au-delà, quelque chose est bloqué.
+    RTDE_LOCK_TIMEOUT_S = 1.0
+
+    @contextmanager
+    def _rtde_locked(self, timeout_s=None):
+        """rtde_c sous rtde_lock (RTDEControlInterface n'est pas thread-safe),
+        sans jamais figer l'interface plus de timeout_s (RTDE_LOCK_TIMEOUT_S par
+        défaut). Lève RobotBusy."""
+        if timeout_s is None:
+            timeout_s = self.RTDE_LOCK_TIMEOUT_S
+        if not self.rtde_lock.acquire(timeout=timeout_s):
+            raise RobotBusy("Robot occupé par une autre commande : réessayez.")
+        try:
+            yield self.rtde_c
+        finally:
+            self.rtde_lock.release()
+
     # --- SURVEILLANCE CONNEXION ---
 
     def _check_connection_health(self):
         if self.rtde_c is None:
             return True
         try:
-            connected = self.rtde_c.isConnected()
-        except Exception:
-            connected = True
-        program_running = True
-
-        try:
-            program_running = bool(self.rtde_c.getRobotStatus() & 0b0010)
-
-        except Exception:
-            try:
-                program_running = self.rtde_c.isProgramRunning()
-            except Exception:
-                program_running = True
+            # Sans attendre : si le verrou est pris, on vérifiera au prochain tick
+            with self._rtde_locked(timeout_s=0) as rtde_c:
+                connected, program_running = self._read_connection_health(rtde_c)
+        except RobotBusy:
+            return True
 
         if not connected or not program_running:
             self.jog_page._active_velocity = None
@@ -602,9 +620,27 @@ class MainWindow(QMainWindow):
 
         return True
 
+    @staticmethod
+    def _read_connection_health(rtde_c):
+        try:
+            connected = rtde_c.isConnected()
+        except Exception:
+            connected = True
+        try:
+            program_running = bool(rtde_c.getRobotStatus() & 0b0010)
+        except Exception:
+            try:
+                program_running = rtde_c.isProgramRunning()
+            except Exception:
+                program_running = True
+        return connected, program_running
+
     # --- SÉCURITÉ JOINTS ---
 
     def _check_velocity_safety(self, joints):
+        # N'est appelée nulle part : son appel était déjà commenté avant le
+        # refactor du threading. À rebrancher sur le timer d'affichage si on
+        # veut couper la vitesse près des butées articulaires.
         if (
             self.jog_page.control_mode != "velocity"
             or self.jog_page._active_velocity is None
@@ -617,7 +653,10 @@ class MainWindow(QMainWindow):
             if ratio < 0.02 or ratio > 0.98:
                 self.jog_page._active_velocity = None
                 if self.rtde_c:
-                    self.action_worker = ActionWorker(lambda: self.rtde_c.speedStop())
+                    rtde_c = self.rtde_c
+                    self.action_worker = ActionWorker(
+                        lambda: rtde_c.speedStop(), rtde_c, self.rtde_lock
+                    )
                     self.action_worker.start()
 
                 self.statusBar().showMessage(
@@ -648,9 +687,10 @@ class MainWindow(QMainWindow):
             self.receive_worker.stop()
         if self.rtde_c is not None:
             try:
-                self.rtde_c.disconnect()
-            except Exception:
-                pass
+                with self._rtde_locked(timeout_s=2.0) as rtde_c:
+                    rtde_c.disconnect()
+            except Exception as e:  # RobotBusy compris : on abandonne l'interface
+                print(f"Déconnexion impossible : {e}")
             self.rtde_c = None  # _on_action_requested ignore alors toute commande
 
         # 4) Verrouiller l'UI et forcer le retour à la page Connexion
@@ -688,7 +728,8 @@ class MainWindow(QMainWindow):
     # --- COMMANDES ROBOT ---
 
     def _on_action_requested(self, action):
-        if self.rtde_c is None:
+        rtde_c = self.rtde_c  # exécutée plus tard par ActionWorker, sous rtde_lock
+        if rtde_c is None:
             return
         kind = action[0]
 
@@ -696,29 +737,33 @@ class MainWindow(QMainWindow):
             _, target, speed, accel = action
             if not self._check_pose_safe(target):
                 return
-            fn = lambda: self.rtde_c.moveL(target, speed, accel, True)
+            fn = lambda: rtde_c.moveL(target, speed, accel, True)
 
         elif kind == "moveJ":
             _, target, speed, accel = action
             if not self._check_joints_safe(target):
                 return
-            fn = lambda: self.rtde_c.moveJ(target, speed, accel, True)
+            fn = lambda: rtde_c.moveJ(target, speed, accel, True)
 
         elif kind == "speedL":
             _, velocity, accel, _ = action
-            fn = lambda: self.rtde_c.speedL(velocity, accel, True)
+            fn = lambda: rtde_c.speedL(velocity, accel, True)
 
         elif kind == "speedJ":
             _, velocity, accel, _ = action
-            fn = lambda: self.rtde_c.speedJ(velocity, accel, True)
+            fn = lambda: rtde_c.speedJ(velocity, accel, True)
 
         elif kind == "speedStop":
-            fn = lambda: self.rtde_c.speedStop(DECCELERATION)
+            fn = lambda: rtde_c.speedStop(DECCELERATION)
 
         elif kind == "IKmoveJ":
             _, pose, speed, accel = action
-            with self.rtde_lock:
-                joints = self.rtde_c.getInverseKinematics(pose)
+            try:
+                with self._rtde_locked() as rtde_c:
+                    joints = rtde_c.getInverseKinematics(pose)
+            except RobotBusy as e:
+                self.statusBar().showMessage(str(e))
+                return
             if not joints:
                 QMessageBox.warning(
                     self,
@@ -729,7 +774,7 @@ class MainWindow(QMainWindow):
             if not self._check_joints_safe(joints):
                 return
             print(f"IK solution: {joints}")
-            fn = lambda: self.rtde_c.moveJ(joints, speed, accel, True)
+            fn = lambda: rtde_c.moveJ(joints, speed, accel, True)
 
         else:
             return
@@ -738,7 +783,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Déplacement en cours...")
         self.action_worker = ActionWorker(
             fn,
-            self.rtde_c,
+            rtde_c,
             self.rtde_lock,
             wait_async=kind in ("moveL", "moveJ", "IKmoveJ"),
         )
@@ -750,8 +795,8 @@ class MainWindow(QMainWindow):
 
     def _check_pose_safe(self, pose):
         try:
-            with self.rtde_lock:
-                safe = self.rtde_c.isPoseWithinSafetyLimits(pose)
+            with self._rtde_locked() as rtde_c:
+                safe = rtde_c.isPoseWithinSafetyLimits(pose)
         except Exception as e:
             print(f"Vérification de pose impossible : {e}")
             safe = False  # dans le doute, on ne bouge pas
@@ -762,8 +807,8 @@ class MainWindow(QMainWindow):
 
     def _check_joints_safe(self, joints):
         try:
-            with self.rtde_lock:
-                safe = self.rtde_c.isJointsWithinSafetyLimits(joints)
+            with self._rtde_locked() as rtde_c:
+                safe = rtde_c.isJointsWithinSafetyLimits(joints)
         except Exception as e:
             print(f"Vérification des joints impossible : {e}")
             safe = False
@@ -791,13 +836,12 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            if enabled:
-                self.rtde_c.teachMode()
-                self.statusBar().showMessage("Mode freehand activé")
-
-            else:
-                self.rtde_c.endTeachMode()
-                self.statusBar().showMessage("Connecté")
+            with self._rtde_locked() as rtde_c:
+                if enabled:
+                    rtde_c.teachMode()
+                else:
+                    rtde_c.endTeachMode()
+            self.statusBar().showMessage("Mode freehand activé" if enabled else "Connecté")
 
         except Exception as e:
             QMessageBox.critical(self, "Mode freehand", str(e))
@@ -809,7 +853,8 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            self.rtde_c.setTcp(pose)
+            with self._rtde_locked() as rtde_c:
+                rtde_c.setTcp(pose)
 
         except Exception as e:
             QMessageBox.warning(self, "TCP", f"Impossible d'appliquer ce TCP : {e}")
@@ -845,13 +890,13 @@ class MainWindow(QMainWindow):
         if self.rtde_c is not None:
             try:
                 if self.jog_page.freehand_active:
-                    with self.rtde_lock:
-                        self.rtde_c.endTeachMode()
+                    with self._rtde_locked(timeout_s=2.0) as rtde_c:
+                        rtde_c.endTeachMode()
             except Exception as e:
                 print(f"Fin du freehand impossible : {e}")
             try:
-                with self.rtde_lock:
-                    self.rtde_c.disconnect()
+                with self._rtde_locked(timeout_s=2.0) as rtde_c:
+                    rtde_c.disconnect()
             except Exception as e:
                 print(f"Déconnexion impossible : {e}")
 

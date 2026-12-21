@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–8 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implemented (merges 1–9 done; hardware checks pending) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -551,6 +551,18 @@ stays: no data for 2 s ends the connection with `connection_failed`.
   from the GUI thread (`health_timer`, `setTcp`, `teachMode`).
 - The GUI never waits on the lock for a long time: moves are asynchronous, and
   sequences release the lock while waiting, which the harness already checks.
+- Implementation: on the GUI thread every call goes through
+  `MainWindow._rtde_locked(timeout_s)`, which acquires the lock for at most
+  `RTDE_LOCK_TIMEOUT_S` (1 s) and otherwise raises `RobotBusy`, so a stuck
+  call elsewhere can never freeze the window. The 200 ms health check does
+  not wait at all (`timeout_s=0`): if the lock is busy it skips that tick.
+  User actions (freehand, TCP, IK) report "Robot occupé" instead;
+  disconnecting on connection loss or on close waits up to 2 s. Jog commands
+  capture `rtde_c` when they are built, since `ActionWorker` runs them later.
+- `_check_velocity_safety` (cut the jog velocity near a joint limit) is not
+  called anywhere: its call was already commented out before this work. Its
+  `ActionWorker` call is fixed (it lacked arguments), but rewiring it is a
+  behaviour change left to a separate decision.
 
 ### 2.9 Implementation plan
 
