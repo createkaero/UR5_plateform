@@ -6,6 +6,7 @@ tick d'affichage) et non plus une lecture par tick.
 
 from numpy.testing import assert_allclose
 from test_loadcell_processing import legacy_low_pass
+from test_loadcell_processing import reference_block_mean
 import math
 import numpy as np
 import pytest
@@ -53,36 +54,120 @@ def test_every_sample_is_filtered_at_sensor_rate_and_plotted(page, rng, filter_e
         state = {c: None for c in CHANNELS}
         w_all = np.array([legacy_low_pass(state, row, RATE_HZ) for row in w_all])
     assert [page.reading_labels[c].text() for c in CHANNELS] == [f"{v:.3f}" for v in w_all[-1]]
+    history_t, history_w = page.history.view()
+    assert_allclose(history_t, t_all)
+    assert_allclose(history_w, w_all, rtol=1e-12, atol=1e-12)
+    latest = t_all[-1]
+    if filter_enabled:  # graphe : moyennes de 20 échantillons filtrés
+        t_all, w_all = reference_block_mean(t_all, w_all, 20, 0)
     for i, c in enumerate(CHANNELS):
         x, y = curve_data(page, c)
-        assert_allclose(x, t_all)
+        assert_allclose(x, t_all - latest, atol=1e-12)  # relatif au dernier échantillon
         assert_allclose(y, w_all[:, i], rtol=1e-12, atol=1e-12)
 
 
-def test_plot_keeps_last_ten_seconds_against_device_time(page):
+def test_plot_keeps_last_ten_seconds_on_a_fixed_axis(page):
+    """Temps relatif au dernier échantillon, axe x fixe de -10 à 0 s : il ne
+    défile pas, donc pyqtgraph ne le reconstruit pas à chaque tick."""
     n = 12_345
-    t = np.arange(n) / RATE_HZ
+    t = 1000.0 + np.arange(n) / RATE_HZ  # temps capteur quelconque
     page.filter_checkbox.setChecked(False)
     for chunk in np.array_split(np.arange(n), 300):
         page.update_samples(t[chunk], np.full((len(chunk), 6), float(chunk[-1])))
 
-    x, _ = curve_data(page, "Fx")
+    x, y = curve_data(page, "Fx")
     assert len(x) == page.PLOT_WINDOW_S * RATE_HZ
-    assert x[0] == pytest.approx((n - 10_000) / RATE_HZ)
-    assert x[-1] == pytest.approx((n - 1) / RATE_HZ)
+    assert x[0] == pytest.approx(-9.999) and x[-1] == 0.0
+    assert y[-1] == n - 1
+    view = page.plot_widget.getViewBox()
+    assert view.viewRange()[0] == pytest.approx([-page.PLOT_WINDOW_S, 0])
+    assert not view.autoRangeEnabled()[0]
+    assert view.autoRangeEnabled()[1]  # y suit toujours les données
 
 
-def test_curves_are_cheap_to_redraw(page):
-    """6 x 10 000 points redessinés à 25 Hz : sous-échantillonnage par pics et
-    trait fin (un trait de 2 px coûtait plus que le budget de 40 ms)."""
-    for curve in page.curves.values():
-        assert curve.opts["autoDownsample"]
-        assert curve.opts["downsampleMethod"] == "peak"
-        assert curve.opts["clipToView"]
-        assert curve.opts["pen"].widthF() <= 1
+def test_labels_update_without_redrawing_the_plot(page, rng):
+    (t, w), (t2, w2) = batches(rng, 2)
+    page.filter_checkbox.setChecked(False)
+    page.update_samples(t, w)
+
+    page.update_samples(t2, w2, plot=False)
+
+    assert page.reading_labels["Fx"].text() == f"{w2[-1, 0]:.3f}"
+    assert len(curve_data(page, "Fx")[0]) == len(t)  # graphe inchangé
+    assert page.history.count == len(t) + len(t2)
+
+
+def drawn_style(page):
+    """(largeur du trait, anticrénelage) réellement passés aux courbes tracées."""
+    return {(c.curve.opts["pen"].widthF(), c.curve.opts["antialias"]) for c in page.curves.values()}
+
+
+def test_curve_style_follows_filter(page):
+    """Budget de 40 ms pour 6 courbes : 2 px sans anticrénelage pour les 500
+    moyennes (filtre actif), 1 px anticrénelé pour les 10 000 points sinon
+    (un trait de 2 px y coûtait 60 à 150 ms)."""
+    assert page.filter_checkbox.isChecked()  # par défaut
+    page.update_samples(np.arange(3) / RATE_HZ, np.ones((3, 6)))  # sans données, rien n'est tracé
+    assert drawn_style(page) == {(2.0, False)}
+
+    page.filter_checkbox.setChecked(False)
+    assert drawn_style(page) == {(1.0, True)}
+
+    page.filter_checkbox.setChecked(True)
+    assert drawn_style(page) == {(2.0, False)}
+    assert all(c.opts["clipToView"] for c in page.curves.values())
+    assert [c.opts["pen"].color().name() for c in page.curves.values()] == [
+        col.lower() for col in page.COLORS
+    ]
+
+
+def test_filtered_window_plots_500_stable_means(page):
+    """Fenêtre pleine : ~500 points, et les moyennes déjà tracées ne bougent
+    pas quand la fenêtre défile (blocs alignés sur l'indice absolu)."""
+    n = 12_345
+    t = np.arange(n + 37) / RATE_HZ
+    w = np.sin(2 * np.pi * 0.7 * t)[:, None] * np.arange(1, 7)
+    for chunk in np.array_split(np.arange(n), 300):
+        page.update_samples(t[chunk], w[chunk])
+    x0, y0 = curve_data(page, "Fz")
+
+    page.update_samples(t[n:], w[n:])
+    x1, y1 = curve_data(page, "Fz")
+
+    assert len(x0) in (500, 501) and len(x1) in (500, 501)
+    x0, x1 = np.round(x0 + t[n - 1], 9), np.round(x1 + t[-1], 9)  # temps absolu
+    common = np.intersect1d(x0[1:-1], x1[1:-1])  # blocs complets des deux vues
+    assert len(common) > 490
+    assert_allclose(y1[np.isin(x1, common)], y0[np.isin(x0, common)], rtol=0, atol=0)
+
+
+def test_full_window_draws_about_two_points_per_pixel_and_keeps_peaks(page, qapp):
+    """Le sous-échantillonnage doit réellement réduire les 10 000 points (le
+    réglage par défaut de pyqtgraph n'en retirait aucun), sans perdre de pics."""
+    page.resize(1600, 900)
+    page.show()
+    qapp.processEvents()
+    n = page.PLOT_WINDOW_S * RATE_HZ
+    t = np.arange(n) / RATE_HZ
+    wrench = np.zeros((n, 6))
+    wrench[4321, 0] = 50.0  # pic d'un seul échantillon
+    wrench[7777, 0] = -30.0
+    page.filter_checkbox.setChecked(False)
+
+    page.update_samples(t, wrench)
+    qapp.processEvents()
+
+    curve = page.curves["Fx"]
+    width_px = curve.getViewBox().width()
+    drawn_x, drawn_y = curve.curve.getData()  # ce qui est réellement dessiné
+    assert width_px > 200
+    assert len(drawn_x) <= 2.5 * width_px < n
+    assert drawn_y.max() == 50.0 and drawn_y.min() == -30.0
+    page.hide()
 
 
 def test_hidden_page_updates_history_but_does_not_draw(page, rng):
+    page.filter_checkbox.setChecked(False)  # un point par échantillon
     (t, w), (t2, w2) = batches(rng, 2)
 
     page.update_samples(t, w, draw=False)

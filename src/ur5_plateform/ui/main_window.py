@@ -46,9 +46,14 @@ class RobotBusy(Exception):
 
 
 class MainWindow(QMainWindow):
+    # Graphe loadcell redessiné un tick sur deux (80 ms, 12.5 Hz comme la
+    # version d'origine) : un rafraîchissement du graphe maximisé coûte ~25 ms
+    # sur le PC du labo. Valeurs affichées et état du robot restent à 25 Hz.
+    PLOT_EVERY_N_TICKS = 2
 
     def __init__(self):
         super().__init__()
+        self._ui_ticks = 0
         self.setWindowTitle("Contrôle UR5")
 
         # --- VARIABLES ROBOT ---
@@ -239,11 +244,14 @@ class MainWindow(QMainWindow):
         if self.stack.currentWidget() == self.suivi_trajectoire:
             self.suivi_trajectoire.update_state(state.pose, state.joints)
         # Tous les échantillons reçus depuis le dernier tick (~40 à 1 kHz)
+        self._ui_ticks += 1
         worker = self.loadcell_worker
         batch = drain(worker.display_queue) if worker is not None else None
         if batch is not None:
             self.loadcell_page.update_samples(
-                *batch, draw=self.stack.currentWidget() == self.loadcell_page
+                *batch,
+                draw=self.stack.currentWidget() == self.loadcell_page,
+                plot=self._ui_ticks % self.PLOT_EVERY_N_TICKS == 0,
             )
 
     def _on_connection_failed(self, message):

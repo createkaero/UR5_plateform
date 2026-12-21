@@ -20,6 +20,7 @@ from ..config import LOADCELL_PORT_DEFAULT
 from ..config import LOADCELL_SAMPLE_RATE_HZ
 from ..loadcell_processing import BatchLowPass
 from ..loadcell_processing import SampleRing
+from ..loadcell_processing import block_mean
 from ..loadcell_processing import WRENCH_CHANNELS
 import pyqtgraph as pg
 
@@ -41,6 +42,11 @@ class LoadcellPage(QWidget):
     UNITS = ["N", "N", "N", "Nm", "Nm", "Nm"]
     COLORS = ["#e53935", "#43a047", "#1e88e5", "#fb8c00", "#8e24aa", "#00897b"]
     PLOT_WINDOW_S = 10  # durée affichée par le graphe défilant
+    DOWNSAMPLE_SAMPLES_PER_PX = 1.0  # cible du sous-échantillonnage auto (filtre coupé)
+    # Filtre actif : points tracés par courbe sur la fenêtre, chacun la moyenne
+    # de MEAN_BLOCK échantillons (20 ms) ; 10 points par période à 5 Hz
+    FILTERED_POINTS = 500
+    MEAN_BLOCK = PLOT_WINDOW_S * LOADCELL_SAMPLE_RATE_HZ // FILTERED_POINTS
     speed = 0.1
     FILTER_CUTOFF_HZ = 5.0
     FILTER_ENABLED = True
@@ -195,22 +201,30 @@ class LoadcellPage(QWidget):
         # --- GRAPHE ---
         self.plot_widget = pg.PlotWidget()
         self.plot_widget.setLabel("bottom", "Time (s)")
+        # Axe x fixe (temps relatif au dernier échantillon) : pyqtgraph ne
+        # reconstruit pas l'axe et la grille verticale à chaque
+        # rafraîchissement, comme il le fait quand l'axe défile (~15 %)
+        self.plot_widget.setXRange(-self.PLOT_WINDOW_S, 0, padding=0)  # coupe aussi l'autorange en x
+        self.plot_widget.setMouseEnabled(x=False, y=True)
         self.plot_widget.setLabel("left", "Value")
         self.plot_widget.showGrid(x=True, y=True, alpha=0.3)
         self.plot_widget.addLegend()
         self.curves = {}
 
         for channel, color in zip(self.CHANNELS, self.COLORS):
-            # Trait de 1 px : en 2 px, le moteur raster de Qt met ~10x plus de
-            # temps à dessiner (~56 ms par rafraîchissement pour 6 x 10 s, plus
-            # que les 40 ms du timer ; ~5 ms en 1 px)
-            curve = self.plot_widget.plot(
-                [], [], pen=pg.mkPen(color=color, width=1), name=channel
-            )
-            # ~1 point par pixel, pics conservés : 10 000 échantillons par courbe
+            curve = self.plot_widget.plot([], [], name=channel)
+            # Après plot() : PlotItem.addItem impose ses propres réglages de
+            # sous-échantillonnage à chaque courbe ajoutée.
+            # Par défaut pyqtgraph vise ~5 échantillons par pixel, donc rien
+            # n'est réduit pour 10 000 échantillons sur ~1500 px. Ici ~1 bloc
+            # par pixel, tracé par son min et son max (pics conservés). Pas de
+            # setter pour ce facteur dans pyqtgraph 0.14. Sans effet sur les
+            # 500 points du mode filtré (moins d'un point par pixel).
+            curve.opts["autoDownsampleFactor"] = self.DOWNSAMPLE_SAMPLES_PER_PX
             curve.setDownsampling(auto=True, method="peak")
             curve.setClipToView(True)
             self.curves[channel] = curve
+        self._apply_curve_style()
 
         root.addWidget(self.plot_widget, stretch=1)
         self.set_connected(False)
@@ -220,6 +234,22 @@ class LoadcellPage(QWidget):
         self.FILTER_ENABLED = checked
         # Réinitialise l'état du filtre pour éviter un saut à la réactivation
         self.display_filter.reset()
+        self._apply_curve_style()
+
+    def _apply_curve_style(self):
+        """Trait selon le mode d'affichage (6 courbes x 10 s, budget 40 ms).
+
+        Filtre actif : 500 moyennes par courbe en trait de 2 px sans
+        anticrénelage (~8 ms par rafraîchissement). Filtre coupé : tous les
+        échantillons (pics visibles) en trait de 1 px anticrénelé (~10 ms) ;
+        en 2 px, le moteur raster de Qt y met 60 à 150 ms. Un trait de 2 px
+        anticrénelé coûte ~55 ms même avec 500 points.
+        """
+        filtered = self.FILTER_ENABLED
+        for channel, color in zip(self.CHANNELS, self.COLORS):
+            curve = self.curves[channel]
+            curve.opts["antialias"] = not filtered  # appliqué par setPen
+            curve.setPen(pg.mkPen(color=color, width=2 if filtered else 1))
 
     def _on_channel_toggled(self, channel, checked):
         self.curves[channel].setVisible(checked)
@@ -280,12 +310,15 @@ class LoadcellPage(QWidget):
         self.Yaw_btn.setEnabled(finish)
         self.take_calibration.setEnabled(not finish)
 
-    def update_samples(self, t, wrench, draw=True):
+    def update_samples(self, t, wrench, draw=True, plot=True):
         """Ajoute un lot d'échantillons : t (n,) en s, wrench (n, 6).
 
-        Le filtre et l'historique avancent toujours ; le graphe n'est
-        redessiné que si draw (page visible). Les libellés montrent le
-        dernier échantillon du lot.
+        Le filtre et l'historique avancent toujours. Si draw (page visible),
+        les libellés montrent le dernier échantillon du lot, et le graphe est
+        redessiné si plot aussi. Filtre actif, le graphe trace des moyennes de
+        MEAN_BLOCK échantillons (anti-repliement en plus du passe-bas du 1er
+        ordre, qui laisse encore ~20 % à 25 Hz). L'axe x est le temps relatif
+        au dernier échantillon, fixe de -PLOT_WINDOW_S à 0.
         """
         if self.FILTER_ENABLED:
             wrench = self.display_filter(wrench)
@@ -294,7 +327,15 @@ class LoadcellPage(QWidget):
             return
         for channel, value in zip(self.CHANNELS, wrench[-1]):
             self.reading_labels[channel].setText(f"{value:.3f}")
+        if not plot:
+            return
         times, values = self.history.view()
+        latest = times[-1]
+        if self.FILTER_ENABLED:
+            times, values = block_mean(
+                times, values, self.MEAN_BLOCK, self.history.total - self.history.count
+            )
+        times = times - latest
         for i, channel in enumerate(self.CHANNELS):
             self.curves[channel].setData(times, values[:, i])
 

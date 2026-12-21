@@ -531,19 +531,78 @@ stays: no data for 2 s ends the connection with `connection_failed`.
      between ticks and resets when the filter is toggled. Fixes bug 6.
   3. Append to a numpy ring buffer of **10 s** (10 000 samples × 6 channels plus
      `t`), which replaces `TrailHistory`. The x-axis is `t` in seconds.
-  4. If the Loadcell page is visible: `setData` per channel, with
-     `setDownsampling(auto=True, method="peak")` and `setClipToView(True)` so
-     pyqtgraph draws about one point per pixel and keeps peaks visible. When
-     hidden, the buffer and the filter still advance but nothing is drawn.
-     Pens are 1 px: measured offscreen (1600 × 900, six 10 s curves of a
-     realistic signal), a 2 px pen costs about 56 ms per repaint in Qt's raster
-     engine, more than the 40 ms tick, against about 5 ms at 1 px. A whole tick
-     with the page visible (drain, filter, ring, `setData`, repaint) takes
-     about 14 ms. The ring and the filter reset when the loadcell reconnects,
+  4. If the Loadcell page is visible: `setData` per channel. What is drawn
+     depends on the display filter:
+     - **Filter on** (default): 500 points per curve, each the mean of 20
+       samples (`block_mean`, vectorised with `np.add.reduceat`), drawn with
+       2 px pens and no antialiasing. 500 points over 10 s is 10 points per
+       period at the 5 Hz cutoff, enough for the slow, near-steady signals of
+       wind-tunnel runs. The mean also acts as an anti-aliasing filter: a
+       first-order low-pass still passes about 20 % at 25 Hz, which plain
+       decimation would fold into slow false wiggles. Blocks are aligned on
+       the absolute sample index (`SampleRing.total`), so a complete block
+       keeps its value as the window scrolls instead of shimmering.
+     - **Filter off**: every sample, 1 px antialiased pens, so short spikes
+       stay visible.
+     In both modes the curves use `setDownsampling(auto=True, method="peak")`
+     and `setClipToView(True)`,
+     set after `plot()` because `PlotItem.addItem` overwrites both on every
+     item it adds. pyqtgraph's `autoDownsampleFactor` defaults to 5 samples
+     per pixel, which removes nothing for 10 000 samples on a ~1500 px plot,
+     so the page sets it to 1: one block per pixel, drawn by its min and max
+     (about 2 points per pixel, peaks kept; no effect on the 500 means).
+     There is no setter for it in
+     0.14; it is written to `curve.opts`. When hidden, the buffer and the
+     filter still advance but nothing is drawn.
+     2 px and antialiasing cannot be combined: antialiasing turns off
+     pyqtgraph's fast thick-line path, and even 500 points then cost 53–73 ms.
+     The x-axis is fixed from −10 to 0 s, time relative to the newest
+     sample, and mouse panning in x is off. A scrolling axis is rebuilt by
+     pyqtgraph on every refresh, ticks, labels and vertical grid lines; a
+     fixed one is not (about 15 % of a refresh).
+     The plot is redrawn every other UI tick, every 80 ms (12.5 Hz, the
+     rate of the original version, whose 80 ms timer was commented "25 Hz");
+     the labels and the robot display stay at 25 Hz. The lab PC is the dev
+     laptop, and on its maximized page (2206 × 1347 plot) one software
+     repaint is dominated by fixed costs: the empty plot about 30 %, the grid
+     about 25 %, the six curves about 45 %. An OpenGL viewport saved only
+     about 20 %; caching the axes as pixmaps made it worse while the grid
+     is shown.
+     Measured back to back with the original version (laptop speed varies
+     up to 2× between runs, so compare rows, not runs), one redraw takes:
+
+     | Chart | Per redraw | Redraws/s | GUI thread |
+     |---|---|---|---|
+     | Original (500 points, 2 px, scrolling axis) | 36–41 ms | 12.5 | about 50 % |
+     | Filter on (500 means, 2 px, fixed axis) | 35–40 ms | 12.5 | about 45–50 % |
+     | Filter off (every sample, 1 px antialiased) | 54–60 ms | 12.5 | about 70 % |
+
+     A tick that overruns only delays the next one; no sample is lost.
+     Removing the grid would save about another 25 % if needed.
+     Bare-plot measurements on the same PC
+     (1600 × 700 plot, six 10 s curves; ±30 % between runs), one refresh
+     (`setData` and repaint):
+
+     | Pen | 5 Hz filtered | Filter off (noisy) |
+     |---|---|---|
+     | 1 px, no downsampling (pyqtgraph default) | 7–9 ms | 10–28 ms |
+     | 1 px, factor 1 | 6–7 ms | 7 ms |
+     | 1 px, factor 1, antialiased (chosen, filter off) | 6–7 ms | 10 ms |
+     | 2 px, 500 means, no antialiasing (chosen, filter on) | 7.6–14 ms | — |
+     | 2 px, no downsampling | 85–90 ms | 125–195 ms |
+     | 2 px, factor 1 | 32–54 ms | 96–110 ms |
+
+     A 2 px pen does not fit the 40 ms tick with six curves; one curve alone
+     costs about 15 ms, which is why "10k points at 25 Hz with 2 px" works in
+     most examples. Already in 0.14 and not enough: the segmented thick-line
+     mode (pyqtgraph #2011), the QPolygonF path (#1796), `skipFiniteCheck`,
+     `connect="all"`, flat caps. Downsampling harder (factor 0.5 or less)
+     fits only with the filter on, and from 0.25 the curves turn into visible
+     staircases. The ring and the filter reset when the loadcell reconnects,
      since device time restarts at 0.
   5. Labels show the last sample of the batch.
-- If performance is still an issue, the robot display and the plot can later get
-  separate rates.
+- The plot now has its own rate (every other tick, see 4); the robot display
+  and the labels keep the 25 Hz tick.
 
 ### 2.8 RTDE command access
 

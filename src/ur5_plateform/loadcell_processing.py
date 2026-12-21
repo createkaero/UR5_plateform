@@ -199,12 +199,15 @@ class SampleRing:
         self._y = np.zeros((capacity, n_channels))
         self._end = 0  # position du prochain échantillon
         self.count = 0
+        self.total = 0  # échantillons ajoutés depuis clear() ; le plus ancien gardé a l'indice total - count
 
     def clear(self):
         self._end = 0
         self.count = 0
+        self.total = 0
 
     def extend(self, t, y):
+        self.total += len(t)
         t = np.asarray(t, float)[-self.capacity :]
         y = np.asarray(y, float)[-self.capacity :]
         n = len(t)
@@ -218,3 +221,27 @@ class SampleRing:
         """(t, valeurs) dans l'ordre chronologique (copies)."""
         idx = (self._end - self.count + np.arange(self.count)) % self.capacity
         return self._t[idx], self._y[idx]
+
+
+def block_mean(t, y, block, first_index):
+    """Moyenne par blocs de `block` échantillons : (t moyen, y moyen) par bloc.
+
+    Les frontières de blocs sont alignées sur l'indice absolu des échantillons
+    (first_index = indice du premier de t), pas sur le début de la fenêtre :
+    quand la fenêtre défile, un bloc complet garde la même valeur d'un tick à
+    l'autre au lieu de bouger un peu à chaque fois. Le premier et le dernier
+    bloc peuvent être partiels (moyenne de leurs seuls échantillons).
+    """
+    t = np.asarray(t, float)
+    y = np.asarray(y, float)
+    n = len(t)
+    if n == 0:
+        return t, y
+    first_full = (-first_index) % block
+    starts = np.arange(first_full, n, block)
+    if first_full:
+        starts = np.concatenate(([0], starts))
+    counts = np.diff(np.append(starts, n))
+    t_mean = np.add.reduceat(t, starts) / counts
+    y_mean = np.add.reduceat(y, starts, axis=0) / counts.reshape((-1,) + (1,) * (y.ndim - 1))
+    return t_mean, y_mean

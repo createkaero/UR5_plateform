@@ -105,7 +105,9 @@ def test_ui_tick_shows_latest_state_on_visible_page(win, monkeypatch):
 def test_ui_tick_hands_all_new_samples_to_the_loadcell_page(win, monkeypatch):
     got = []
     monkeypatch.setattr(
-        win.loadcell_page, "update_samples", lambda t, w, draw: got.append((list(t), w, draw))
+        win.loadcell_page,
+        "update_samples",
+        lambda t, w, draw, plot: got.append((list(t), w, draw)),
     )
 
     win._on_ui_tick()  # pas de worker
@@ -124,6 +126,24 @@ def test_ui_tick_hands_all_new_samples_to_the_loadcell_page(win, monkeypatch):
     (t1, w1, draw1), (t2, w2, draw2) = got
     assert t1 == [0.0, 0.001, 0.002] and w1[:, 0].tolist() == [0.0, 1.0, 2.0] and draw1
     assert t2 == [0.003] and not draw2  # page cachée : historique seulement
+
+
+def test_plot_is_redrawn_every_other_tick(win, monkeypatch):
+    """Graphe à 12.5 Hz (80 ms) ; les valeurs affichées restent à 25 Hz."""
+    got = []
+    monkeypatch.setattr(
+        win.loadcell_page, "update_samples", lambda t, w, draw, plot: got.append((draw, plot))
+    )
+    win.loadcell_worker = FakeLoadcellWorker()
+    win._go_to_page("Loadcell")
+    for k in range(6):
+        win.loadcell_worker.publish((1.0,) * 6, t=k / 1000)
+        win._on_ui_tick()
+
+    assert all(draw for draw, _ in got)
+    plots = [plot for _, plot in got]
+    assert plots in ([True, False] * 3, [False, True] * 3)
+    assert win.PLOT_EVERY_N_TICKS * win.ui_timer.interval() == 80
 
 
 def test_connecting_the_loadcell_clears_the_plot(win, monkeypatch):

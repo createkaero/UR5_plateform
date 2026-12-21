@@ -13,6 +13,7 @@ from ur5_plateform.loadcell_processing import CsvRecorder
 from ur5_plateform.loadcell_processing import BatchLowPass
 from ur5_plateform.loadcell_processing import RunningMean
 from ur5_plateform.loadcell_processing import SampleRing
+from ur5_plateform.loadcell_processing import block_mean
 from ur5_plateform.loadcell_processing import drain
 from ur5_plateform.loadcell_processing import compensate
 from ur5_plateform.loadcell_processing import process
@@ -490,6 +491,73 @@ def test_ring_batch_larger_than_capacity_and_clear():
     assert ring.view()[0].size == 0
     ring.extend([1.0], [[2.0]])
     assert_allclose(ring.view()[1], [[2.0]])
+
+
+def test_ring_total_counts_every_sample_since_clear():
+    ring = SampleRing(4, n_channels=1)
+    ring.extend(np.arange(10.0), np.arange(10.0)[:, None])  # lot plus grand que la capacité
+    ring.extend([10.0, 11.0], [[10.0], [11.0]])
+    assert (ring.total, ring.count) == (12, 4)
+    assert ring.view()[0][0] == ring.total - ring.count  # indice absolu du plus ancien
+
+    ring.clear()
+    assert ring.total == 0
+
+
+# --- block_mean ---
+
+
+def reference_block_mean(t, y, block, first_index):
+    """Boucle explicite : blocs alignés sur les multiples de block (indice absolu)."""
+    groups = {}
+    for k in range(len(t)):
+        groups.setdefault((first_index + k) // block, []).append(k)
+    idx = [groups[g] for g in sorted(groups)]
+    return (np.array([np.mean(t[i]) for i in idx]), np.array([np.mean(y[i], axis=0) for i in idx]))
+
+
+@pytest.mark.parametrize("n, first_index", [(100, 0), (97, 0), (100, 7), (5, 13), (20, 20), (1, 3)])
+def test_block_mean_matches_explicit_loop(rng, n, first_index):
+    t = (first_index + np.arange(n)) / 1000
+    y = rng.normal(size=(n, 6))
+
+    tm, ym = block_mean(t, y, 20, first_index)
+
+    t_ref, y_ref = reference_block_mean(t, y, 20, first_index)
+    assert_allclose(tm, t_ref, rtol=1e-12)
+    assert_allclose(ym, y_ref, rtol=1e-12, atol=1e-12)
+
+
+def test_block_mean_of_aligned_window_is_reshape_mean(rng):
+    y = rng.normal(size=(10_000, 6))
+    t = np.arange(10_000) / 1000
+
+    tm, ym = block_mean(t, y, 20, first_index=40_000)
+
+    assert ym.shape == (500, 6)
+    assert_allclose(ym, y.reshape(500, 20, 6).mean(axis=1), rtol=1e-12, atol=1e-12)
+    assert_allclose(tm, t.reshape(500, 20).mean(axis=1))
+
+
+def test_block_mean_blocks_do_not_move_when_window_scrolls(rng):
+    """Fenêtre glissante de 10 000 échantillons avancée de 37 : les blocs
+    complets communs aux deux vues ont exactement la même valeur."""
+    y_all = rng.normal(size=(12_037, 2))
+    t_all = np.arange(12_037) / 1000
+    before = block_mean(t_all[2_000:12_000], y_all[2_000:12_000], 20, 2_000)
+    after = block_mean(t_all[2_037:12_037], y_all[2_037:12_037], 20, 2_037)
+
+    # blocs [2040, 12000) : indices 2..499 avant, 1..498 après (le 1er est partiel)
+    assert_allclose(after[0][1:499], before[0][2:500], rtol=0, atol=0)
+    assert_allclose(after[1][1:499], before[1][2:500], rtol=0, atol=0)
+
+
+def test_block_mean_empty_and_one_dimensional():
+    tm, ym = block_mean(np.array([]), np.zeros((0, 6)), 20, 0)
+    assert tm.size == 0 and ym.shape == (0, 6)
+    tm, ym = block_mean(np.arange(4.0), np.array([1.0, 3.0, 5.0, 7.0]), 2, 1)
+    assert_allclose(tm, [0, 1.5, 3])
+    assert_allclose(ym, [1, 4, 7])
 
 
 # --- drain ---
