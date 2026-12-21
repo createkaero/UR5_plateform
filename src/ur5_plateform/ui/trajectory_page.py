@@ -22,7 +22,6 @@ import numpy as np
 
 class SuiviTrajectoire(QWidget):
     action_requested = Signal(tuple)
-    index = 0
 
     bouton_parcourir: QPushButton
     bouton_demarrer: QPushButton
@@ -32,14 +31,17 @@ class SuiviTrajectoire(QWidget):
     rate_combo: QComboBox
     tableau_points: QTableWidget
     speed: float  # rad/s
-    # Posés au premier update_state / premier chargement, pas dans __init__
+    # Posés au premier update_state, pas dans __init__
     current_pose: list[float]
     current_joints: list[float]
-    points_charges: list[list[float]]
+    points_charges: list[list[float]]  # chargés d'un CSV ou ajoutés
+    index: int  # prochain point à atteindre dans points_charges
 
     def __init__(self, parent: QWidget | None = None) -> None:
         # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
         super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
+        self.points_charges = []
+        self.index = 0
         root = QVBoxLayout(self)
         box = QGroupBox("Suivi de trajectoire cartésienne")
         box.setMinimumWidth(650)
@@ -103,7 +105,7 @@ class SuiviTrajectoire(QWidget):
         self._on_apply_rate()
 
     def enregistrer_points_dans_csv(self) -> None:
-        if not hasattr(self, "points_charges") or not self.points_charges:
+        if not self.points_charges:
             QMessageBox.warning(
                 self,
                 "Aucun point à enregistrer",
@@ -163,8 +165,6 @@ class SuiviTrajectoire(QWidget):
             return
 
         # Ajouter le point actuel à la liste
-        if not hasattr(self, "points_charges"):
-            self.points_charges = []
         self.points_charges.append(self.current_pose)
 
         # Mettre à jour le tableau Qt
@@ -190,6 +190,7 @@ class SuiviTrajectoire(QWidget):
         nom_fichier = chemin_fichier.split("/")[-1]
         self.label_fichier.setText(f"Fichier : {nom_fichier}")
         self.points_charges = []  # Reset
+        self.index = 0  # nouvelle trajectoire : reprend au premier point
         try:
             with open(chemin_fichier, mode="r", encoding="utf-8") as fichier:
                 lecteur_csv = csv.reader(fichier)
@@ -225,6 +226,13 @@ class SuiviTrajectoire(QWidget):
             self.bouton_demarrer.setEnabled(False)
 
     def lancer_robot(self) -> None:
+        if not self.points_charges:
+            QMessageBox.warning(
+                self,
+                "Aucun point",
+                "Chargez un fichier CSV ou ajoutez des points avant de démarrer.",
+            )
+            return
 
         self.tableau_points.setRowCount(len(self.points_charges))
         point = self.points_charges[self.index]
