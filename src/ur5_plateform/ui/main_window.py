@@ -16,6 +16,7 @@ from ..config import DECCELERATION
 from ..config import JOINT_LIMITS_RAD
 from ..loadcell import LoadcellWorker
 from ..loadcell_processing import CsvRecorder
+from ..loadcell_processing import drain
 from ..robot_workers import ActionWorker
 from ..robot_workers import ConnectWorker
 from ..robot_state import IDLE_STATE
@@ -232,9 +233,13 @@ class MainWindow(QMainWindow):
             self.jog_page.update_state(state.pose, state.joints)
         if self.stack.currentWidget() == self.suivi_trajectoire:
             self.suivi_trajectoire.update_state(state.pose, state.joints)
-        wrench = self._latest_wrench_state()
-        if wrench is not None:
-            self.loadcell_page.update_reading(wrench.wrench)
+        # Tous les échantillons reçus depuis le dernier tick (~40 à 1 kHz)
+        worker = self.loadcell_worker
+        batch = drain(worker.display_queue) if worker is not None else None
+        if batch is not None:
+            self.loadcell_page.update_samples(
+                *batch, draw=self.stack.currentWidget() == self.loadcell_page
+            )
 
     def _on_connection_failed(self, message):
         self.connection_page.set_connecting(False)
@@ -259,6 +264,7 @@ class MainWindow(QMainWindow):
         if self.loadcell_worker and self.loadcell_worker.isRunning():
             self.loadcell_worker.stop_polling()
         self.loadcell_page.set_connecting(True)
+        self.loadcell_page.clear_history()
         self.loadcell_worker = LoadcellWorker(
             host, port, robot_state=self._robot_state, compensation=self.compensation
         )

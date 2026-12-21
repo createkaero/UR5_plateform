@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–7 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–8 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -134,7 +134,7 @@ flowchart LR
   extra byte would misalign every following frame and silently produce garbage
   values; corrupted frames and dropped samples are not detected either.
 - Known bugs, each pinned by a strict `xfail` test (bugs 1–5 fixed in merge 3,
-  where the markers were removed and the tests strengthened):
+  bug 6 in merge 8, where the markers were removed and the tests strengthened):
 
 | # | Bug | Test |
 |---|---|---|
@@ -532,9 +532,15 @@ stays: no data for 2 s ends the connection with `connection_failed`.
   3. Append to a numpy ring buffer of **10 s** (10 000 samples × 6 channels plus
      `t`), which replaces `TrailHistory`. The x-axis is `t` in seconds.
   4. If the Loadcell page is visible: `setData` per channel, with
-     `setDownsampling(auto=True, mode="peak")` and `setClipToView(True)` so
+     `setDownsampling(auto=True, method="peak")` and `setClipToView(True)` so
      pyqtgraph draws about one point per pixel and keeps peaks visible. When
-     hidden, the buffer is still updated but nothing is drawn.
+     hidden, the buffer and the filter still advance but nothing is drawn.
+     Pens are 1 px: measured offscreen (1600 × 900, six 10 s curves of a
+     realistic signal), a 2 px pen costs about 56 ms per repaint in Qt's raster
+     engine, more than the 40 ms tick, against about 5 ms at 1 px. A whole tick
+     with the page visible (drain, filter, ring, `setData`, repaint) takes
+     about 14 ms. The ring and the filter reset when the loadcell reconnects,
+     since device time restarts at 0.
   5. Labels show the last sample of the batch.
 - If performance is still an issue, the robot display and the plot can later get
   separate rates.

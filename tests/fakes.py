@@ -11,6 +11,7 @@ n'inspectent que ce qui est observable : commandes envoyées au robot,
 signaux émis, données collectées.
 """
 
+from collections import deque
 from dataclasses import dataclass
 from ur5_plateform.loadcell_processing import WrenchState
 from ur5_plateform.robot_state import RobotState
@@ -292,10 +293,12 @@ class FakeLoadcellWorker(QObject):
         self.latest = None  # WrenchState
         self.compensation = None
         self.recording_requests = []  # CsvRecorder, ou None pour un arrêt
+        self.display_queue = deque()
 
     def publish(self, raw, wrench=None, t=0.0):
         n = self.latest.n + 1 if self.latest is not None else 1
         self.latest = WrenchState(t, n, n, tuple(raw), tuple(wrench if wrench is not None else raw))
+        self.display_queue.append((t, self.latest.wrench))
 
     def start_recording(self, recorder):
         self.recording_requests.append(recorder)

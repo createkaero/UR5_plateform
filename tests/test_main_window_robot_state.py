@@ -14,6 +14,7 @@ from ur5_plateform.robot_state import IDLE_STATE
 from ur5_plateform.robot_state import RobotState
 import dataclasses
 import io
+import numpy as np
 import pytest
 
 POSE = (0.4, -0.2, 0.3, 0.1, 3.0, -0.2)
@@ -101,18 +102,40 @@ def test_ui_tick_shows_latest_state_on_visible_page(win, monkeypatch):
     assert traj.states == [(POSE, JOINTS)]
 
 
-def test_ui_tick_refreshes_loadcell_display(win, monkeypatch):
-    shown = []
-    monkeypatch.setattr(win.loadcell_page, "update_reading", shown.append)
+def test_ui_tick_hands_all_new_samples_to_the_loadcell_page(win, monkeypatch):
+    got = []
+    monkeypatch.setattr(
+        win.loadcell_page, "update_samples", lambda t, w, draw: got.append((list(t), w, draw))
+    )
 
     win._on_ui_tick()  # pas de worker
     win.loadcell_worker = FakeLoadcellWorker()
     win._on_ui_tick()  # aucune lecture encore
-    win.loadcell_worker.publish((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), wrench=(9.0,) * 6)
+    for k in range(3):
+        win.loadcell_worker.publish((1.0,) * 6, wrench=(float(k),) * 6, t=k / 1000)
+    win._go_to_page("Loadcell")
+    win._on_ui_tick()
+    win._on_ui_tick()  # rien de nouveau
+    win.loadcell_worker.publish((1.0,) * 6, wrench=(9.0,) * 6, t=0.003)
+    win._go_to_page("Jog")
     win._on_ui_tick()
 
-    assert shown == [(9.0,) * 6]
+    assert len(got) == 2
+    (t1, w1, draw1), (t2, w2, draw2) = got
+    assert t1 == [0.0, 0.001, 0.002] and w1[:, 0].tolist() == [0.0, 1.0, 2.0] and draw1
+    assert t2 == [0.003] and not draw2  # page cachée : historique seulement
 
+
+def test_connecting_the_loadcell_clears_the_plot(win, monkeypatch):
+    """Le temps capteur repart de 0 à chaque connexion."""
+    from ur5_plateform.ui import main_window
+
+    monkeypatch.setattr(main_window.LoadcellWorker, "start", lambda self: None)
+    win.loadcell_page.update_samples(np.array([5.0]), np.ones((1, 6)))
+
+    win._on_loadcell_connect_requested("host", 4008)
+
+    assert win.loadcell_page.history.count == 0
 
 def test_loadcell_sample_uses_latest_pose_for_compensation_and_csv(win, monkeypatch):
     """Le thread loadcell lit l'état robot de la fenêtre pour chaque échantillon."""

@@ -10,9 +10,10 @@ from ur5_plateform.compensation import CompensationConfig
 from ur5_plateform.compensation import GravityModel
 from ur5_plateform.loadcell_processing import CSV_HEADER
 from ur5_plateform.loadcell_processing import CsvRecorder
-from ur5_plateform.loadcell_processing import FirstOrderLowPass
+from ur5_plateform.loadcell_processing import BatchLowPass
 from ur5_plateform.loadcell_processing import RunningMean
-from ur5_plateform.loadcell_processing import TrailHistory
+from ur5_plateform.loadcell_processing import SampleRing
+from ur5_plateform.loadcell_processing import drain
 from ur5_plateform.loadcell_processing import compensate
 from ur5_plateform.loadcell_processing import process
 from ur5_plateform.m8128 import Frame
@@ -328,6 +329,32 @@ def test_worker_publishes_raw_mean():
     assert worker.latest.wrench[0] == RunningMean.WINDOW + 100.0
 
 
+def test_worker_queues_processed_samples_for_display():
+    from ur5_plateform.loadcell import LoadcellWorker
+
+    offsets = CalibrationSettings(offsets=np.full(6, 100.0))
+    worker = LoadcellWorker("host", 0, compensation=CompensationConfig(settings=offsets))
+    for seq in (1, 2, 3):
+        worker._handle_sample(seq / 1000, Frame(seq, (float(seq),) * 6), 0)
+
+    t, wrench = drain(worker.display_queue)
+    assert_allclose(t, [0.001, 0.002, 0.003])
+    assert_allclose(wrench[:, 0], [101.0, 102.0, 103.0])  # affichée = traitée
+
+
+def test_display_queue_is_bounded():
+    """Interface figée : l'affichage perd les plus anciens, rien d'autre."""
+    from ur5_plateform.loadcell import LoadcellWorker
+
+    worker = LoadcellWorker("host", 0)
+    for seq in range(1, 5001):
+        worker._handle_sample(seq / 1000, Frame(seq % 65536, (0.0,) * 6), 0)
+
+    assert len(worker.display_queue) == 2000
+    assert worker.display_queue[0][0] == pytest.approx(3.001)
+    assert worker.latest.n == 5000
+
+
 # --- CsvRecorder ---
 
 
@@ -379,7 +406,7 @@ def test_recorded_file_is_readable_by_analyses(tmp_path):
     assert_allclose(df["Vrz"], 0.2)
 
 
-# --- FirstOrderLowPass ---
+# --- BatchLowPass (filtre d'affichage) ---
 
 
 def legacy_low_pass(state, reading, hz, cutoff=5.0):
@@ -399,45 +426,83 @@ def legacy_low_pass(state, reading, hz, cutoff=5.0):
     return filtered
 
 
-@pytest.mark.parametrize("hz", [100, 400])
-def test_low_pass_matches_legacy(rng, hz):
-    f = FirstOrderLowPass(5.0)
+@pytest.mark.parametrize("hz", [100, 1000])
+@pytest.mark.parametrize("sizes", [(1,), (7, 40, 1, 33)])
+def test_batch_low_pass_matches_legacy_per_sample(rng, hz, sizes):
+    """Découper le flux en lots ne change rien au résultat."""
+    f = BatchLowPass(5.0, hz)
     state = {c: None for c in ["Fx", "Fy", "Fz", "Mx", "My", "Mz"]}
-    for _ in range(100):
-        reading = tuple(rng.normal(size=6))
-        assert f(reading, hz) == legacy_low_pass(state, reading, hz)
+    data = rng.normal(size=(300, 6))
+    expected = np.array([legacy_low_pass(state, row, hz) for row in data])
+
+    out, k, i = [], 0, 0
+    while k < len(data):
+        n = sizes[i % len(sizes)]
+        out.append(f(data[k : k + n]))
+        k, i = k + n, i + 1
+
+    assert_allclose(np.vstack(out), expected, rtol=1e-12, atol=1e-12)
 
 
-def test_low_pass_first_sample_passes_through():
-    assert FirstOrderLowPass(5.0)((1, 2, 3, 4, 5, 6), 100) == [1, 2, 3, 4, 5, 6]
+def test_batch_low_pass_first_sample_passes_through():
+    out = BatchLowPass(5.0, 1000)(np.array([[1, 2, 3, 4, 5, 6]], float))
+    assert_allclose(out, [[1, 2, 3, 4, 5, 6]])
 
 
-def test_low_pass_step_response_time_constant():
+def test_batch_low_pass_step_response_time_constant():
     """Après tau = 1 / (2 pi fc), la réponse à un échelon atteint ~63 %."""
     hz, fc = 1000, 5.0
-    f = FirstOrderLowPass(fc)
-    f((0.0,) * 6, hz)
-    n_tau = round(hz / (2 * math.pi * fc))
-    for _ in range(n_tau):
-        out = f((1.0,) * 6, hz)
-    assert out[0] == pytest.approx(1 - math.exp(-1), abs=0.01)
+    f = BatchLowPass(fc, hz)
+    f(np.zeros((1, 6)))
+    out = f(np.ones((round(hz / (2 * math.pi * fc)), 6)))
+    assert out[-1, 0] == pytest.approx(1 - math.exp(-1), abs=0.01)
 
 
-def test_low_pass_reset():
-    f = FirstOrderLowPass(5.0)
-    f((0.0,) * 6, 100)
+def test_batch_low_pass_reset_and_empty_batch():
+    f = BatchLowPass(5.0, 1000)
+    f(np.zeros((3, 6)))
+    assert f(np.zeros((0, 6))).shape == (0, 6)
     f.reset()
-    assert f((7.0,) * 6, 100) == [7.0] * 6
+    assert_allclose(f(np.full((1, 6), 7.0)), [[7.0] * 6])
 
 
-# --- TrailHistory ---
+# --- SampleRing ---
 
 
-def test_trail_keeps_last_values_and_increasing_index():
-    t = TrailHistory(["a", "b"], length=3)
-    for i in range(5):
-        t.append((i, 10 * i))
+def test_ring_keeps_last_samples_in_order():
+    ring = SampleRing(5, n_channels=2)
+    for k in range(4):  # lots de 3 : on fait plusieurs tours
+        t = np.arange(3 * k, 3 * k + 3, dtype=float)
+        ring.extend(t, np.column_stack([t, -t]))
 
-    assert t.x == [3, 4, 5]
-    assert t.series == {"a": [2, 3, 4], "b": [20, 30, 40]}
-    assert t.sample_index == 5
+    times, values = ring.view()
+    assert_allclose(times, [7, 8, 9, 10, 11])
+    assert_allclose(values[:, 1], [-7, -8, -9, -10, -11])
+    assert ring.count == 5
+
+
+def test_ring_batch_larger_than_capacity_and_clear():
+    ring = SampleRing(4, n_channels=1)
+    ring.extend(np.arange(10.0), np.arange(10.0)[:, None])
+    assert_allclose(ring.view()[0], [6, 7, 8, 9])
+
+    ring.clear()
+    assert ring.view()[0].size == 0
+    ring.extend([1.0], [[2.0]])
+    assert_allclose(ring.view()[1], [[2.0]])
+
+
+# --- drain ---
+
+
+def test_drain_takes_everything_present_as_arrays():
+    from collections import deque
+
+    q = deque([(0.001 * i, (float(i),) * 6) for i in range(5)])
+
+    t, w = drain(q)
+
+    assert_allclose(t, [0, 0.001, 0.002, 0.003, 0.004])
+    assert w.shape == (5, 6) and w[4, 0] == 4.0
+    assert len(q) == 0
+    assert drain(q) is None

@@ -17,8 +17,9 @@ from PyQt6.QtWidgets import QWidget
 from ..config import CHANNELS
 from ..config import LOADCELL_HOST_DEFAULT
 from ..config import LOADCELL_PORT_DEFAULT
-from ..loadcell_processing import FirstOrderLowPass
-from ..loadcell_processing import TrailHistory
+from ..config import LOADCELL_SAMPLE_RATE_HZ
+from ..loadcell_processing import BatchLowPass
+from ..loadcell_processing import SampleRing
 from ..loadcell_processing import WRENCH_CHANNELS
 import pyqtgraph as pg
 
@@ -39,21 +40,18 @@ class LoadcellPage(QWidget):
     CHANNELS = list(WRENCH_CHANNELS)
     UNITS = ["N", "N", "N", "Nm", "Nm", "Nm"]
     COLORS = ["#e53935", "#43a047", "#1e88e5", "#fb8c00", "#8e24aa", "#00897b"]
-    TRAIL_LENGTH = 500
+    PLOT_WINDOW_S = 10  # durée affichée par le graphe défilant
     speed = 0.1
     FILTER_CUTOFF_HZ = 5.0
-    # Cadence supposée par le filtre d'affichage. Fausse (bogue 6 : la page est
-    # rafraîchie à 25 Hz), corrigée quand le filtre passera aux échantillons.
-    ASSUMED_DISPLAY_RATE_HZ = 100
     FILTER_ENABLED = True
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        # filtre passe-bas (affichage seulement)
-        self.display_filter = FirstOrderLowPass(self.FILTER_CUTOFF_HZ, len(self.CHANNELS))
-
-        self.trail = TrailHistory(self.CHANNELS, self.TRAIL_LENGTH)
+        # Passe-bas (affichage seulement), appliqué à chaque échantillon à la
+        # vraie cadence du capteur
+        self.display_filter = BatchLowPass(self.FILTER_CUTOFF_HZ, LOADCELL_SAMPLE_RATE_HZ)
+        self.history = SampleRing(self.PLOT_WINDOW_S * LOADCELL_SAMPLE_RATE_HZ, len(self.CHANNELS))
         root = QHBoxLayout(self)
 
         # --- PANNEAU GAUCHE ---
@@ -196,16 +194,23 @@ class LoadcellPage(QWidget):
 
         # --- GRAPHE ---
         self.plot_widget = pg.PlotWidget()
-        self.plot_widget.setLabel("bottom", "Sample")
+        self.plot_widget.setLabel("bottom", "Time (s)")
         self.plot_widget.setLabel("left", "Value")
         self.plot_widget.showGrid(x=True, y=True, alpha=0.3)
         self.plot_widget.addLegend()
         self.curves = {}
 
         for channel, color in zip(self.CHANNELS, self.COLORS):
-            self.curves[channel] = self.plot_widget.plot(
-                [], [], pen=pg.mkPen(color=color, width=2), name=channel
+            # Trait de 1 px : en 2 px, le moteur raster de Qt met ~10x plus de
+            # temps à dessiner (~56 ms par rafraîchissement pour 6 x 10 s, plus
+            # que les 40 ms du timer ; ~5 ms en 1 px)
+            curve = self.plot_widget.plot(
+                [], [], pen=pg.mkPen(color=color, width=1), name=channel
             )
+            # ~1 point par pixel, pics conservés : 10 000 échantillons par courbe
+            curve.setDownsampling(auto=True, method="peak")
+            curve.setClipToView(True)
+            self.curves[channel] = curve
 
         root.addWidget(self.plot_widget, stretch=1)
         self.set_connected(False)
@@ -275,25 +280,27 @@ class LoadcellPage(QWidget):
         self.Yaw_btn.setEnabled(finish)
         self.take_calibration.setEnabled(not finish)
 
-    def update_reading(self, reading):
+    def update_samples(self, t, wrench, draw=True):
+        """Ajoute un lot d'échantillons : t (n,) en s, wrench (n, 6).
 
-        # FILTRE PASSE-BAS
+        Le filtre et l'historique avancent toujours ; le graphe n'est
+        redessiné que si draw (page visible). Les libellés montrent le
+        dernier échantillon du lot.
+        """
         if self.FILTER_ENABLED:
-            reading = self.low_pass_filter(reading)
-
-        # AFFICHAGE LIVE
-        for channel, value in zip(self.CHANNELS, reading):
+            wrench = self.display_filter(wrench)
+        self.history.extend(t, wrench)
+        if not draw:
+            return
+        for channel, value in zip(self.CHANNELS, wrench[-1]):
             self.reading_labels[channel].setText(f"{value:.3f}")
+        times, values = self.history.view()
+        for i, channel in enumerate(self.CHANNELS):
+            self.curves[channel].setData(times, values[:, i])
 
-        # HISTORIQUE / GRAPHE
-        self.trail.append(reading)
-        for channel in self.CHANNELS:
-            self.curves[channel].setData(self.trail.x, self.trail.series[channel])
-
-    def low_pass_filter(self, reading):
-        """
-        Filtre passe-bas IIR du 1er ordre.
-        reading : liste/tuple [Fx, Fy, Fz, Mx, My, Mz]
-        retourne : liste filtrée
-        """
-        return self.display_filter(reading, self.ASSUMED_DISPLAY_RATE_HZ)
+    def clear_history(self):
+        """Nouvelle connexion : le temps capteur repart de 0."""
+        self.history.clear()
+        self.display_filter.reset()
+        for curve in self.curves.values():
+            curve.setData([], [])

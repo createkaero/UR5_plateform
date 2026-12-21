@@ -16,6 +16,7 @@ from scipy.signal import butter
 from scipy.signal import sosfiltfilt
 from socket import AF_INET
 from socket import SOCK_STREAM
+from collections import deque
 from socket import socket
 import threading
 import time
@@ -36,7 +37,8 @@ class LoadcellWorker(QThread):
     Pour chaque échantillon : compensation avec le dernier état robot,
     ligne CSV si un enregistrement est en cours, puis publication de
     ``latest`` (WrenchState immuable) que les autres threads lisent à leur
-    rythme. Aucun signal par échantillon.
+    rythme, et ajout à ``display_queue`` pour le graphe. Aucun signal par
+    échantillon.
     """
 
     connected_ok = pyqtSignal()
@@ -58,6 +60,10 @@ class LoadcellWorker(QThread):
         self.latest = None  # WrenchState, None avant le premier échantillon
         self._n = 0
         self._raw_mean = RunningMean()  # pour la calibration
+        # Échantillons à afficher (t, wrench), vidée par le timer d'affichage.
+        # Bornée : si l'interface se fige plus de 2 s, l'affichage perd les plus
+        # anciens ; l'enregistrement et les séquences n'en dépendent pas.
+        self.display_queue = deque(maxlen=2 * LOADCELL_SAMPLE_RATE_HZ)
         # Enregistrement : le fichier n'est écrit et fermé que sur ce thread.
         # Le thread GUI dépose ses demandes ; elles sont appliquées entre deux
         # lectures du socket, et à la sortie de run().
@@ -152,6 +158,7 @@ class LoadcellWorker(QThread):
         self._n += 1
         raw_mean = self._raw_mean.add(frame.values)
         self.latest = WrenchState(t, frame.seq, self._n, frame.values, wrench, raw_mean)
+        self.display_queue.append((t, wrench))
 
     def stop_polling(self):
         self._running = False

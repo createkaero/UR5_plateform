@@ -8,6 +8,7 @@ from .compensation import compensate_wrench
 from .compensation import rotation_tcp_to_base
 from dataclasses import dataclass
 import csv
+from scipy.signal import lfilter
 import math
 import numpy as np
 
@@ -142,48 +143,78 @@ class CsvRecorder:
 # --- AFFICHAGE ---
 
 
-class FirstOrderLowPass:
-    """Filtre passe-bas IIR du 1er ordre, un état par canal."""
+def drain(queue):
+    """Vide une file (deque) de (t, wrench) remplie par un autre thread.
 
-    def __init__(self, cutoff_hz, n_channels=len(WRENCH_CHANNELS)):
+    Retourne (t (n,), wrench (n, 6)) ou None si elle est vide. Seuls les
+    éléments présents au début sont retirés : le producteur peut continuer
+    d'ajouter pendant ce temps (append / popleft sont atomiques).
+    """
+    n = len(queue)
+    if n == 0:
+        return None
+    items = [queue.popleft() for _ in range(n)]
+    t = np.fromiter((item[0] for item in items), float, count=n)
+    wrench = np.array([item[1] for item in items], float)
+    return t, wrench
+
+
+class BatchLowPass:
+    """Passe-bas IIR du 1er ordre appliqué par lots, à la vraie cadence.
+
+    y[k] = y[k-1] + alpha * (x[k] - y[k-1]), le premier échantillon passant
+    tel quel ; l'état est conservé d'un lot à l'autre, donc découper le flux
+    en lots ne change rien au résultat.
+    """
+
+    def __init__(self, cutoff_hz, sample_rate_hz):
         self.cutoff_hz = cutoff_hz
-        self.n_channels = n_channels
+        self.sample_rate_hz = sample_rate_hz
+        dt = 1.0 / sample_rate_hz
+        rc = 1.0 / (2.0 * math.pi * cutoff_hz)
+        self.alpha = dt / (rc + dt)
         self.reset()
 
     def reset(self):
-        self._state = [None] * self.n_channels
+        self._zi = None
 
-    def __call__(self, reading, sample_rate_hz):
-        dt = 1.0 / sample_rate_hz
-        rc = 1.0 / (2.0 * math.pi * self.cutoff_hz)
-        alpha = dt / (rc + dt)
-
-        filtered = []
-        for i, value in zip(range(self.n_channels), reading):
-            previous = self._state[i]
-            if previous is None:  # premier échantillon
-                filtered_value = value
-            else:
-                filtered_value = previous + alpha * (value - previous)
-            self._state[i] = filtered_value
-            filtered.append(filtered_value)
-        return filtered
+    def __call__(self, x):
+        x = np.asarray(x, float)
+        if len(x) == 0:
+            return x
+        a = self.alpha
+        if self._zi is None:
+            self._zi = (1.0 - a) * x[0]  # premier échantillon : y = x
+        y, zf = lfilter([a], [1.0, a - 1.0], x, axis=0, zi=self._zi[None, :])
+        self._zi = zf[0]
+        return y
 
 
-class TrailHistory:
-    """Dernières `length` valeurs de chaque canal, pour le graphe défilant."""
+class SampleRing:
+    """Les `capacity` derniers échantillons (t, valeurs), pour le graphe défilant."""
 
-    def __init__(self, channels, length):
-        self.channels = tuple(channels)
-        self.length = length
-        self.sample_index = 0
-        self.x = []
-        self.series = {channel: [] for channel in self.channels}
+    def __init__(self, capacity, n_channels=len(WRENCH_CHANNELS)):
+        self.capacity = capacity
+        self._t = np.zeros(capacity)
+        self._y = np.zeros((capacity, n_channels))
+        self._end = 0  # position du prochain échantillon
+        self.count = 0
 
-    def append(self, values):
-        self.sample_index += 1
-        self.x.append(self.sample_index)
-        self.x = self.x[-self.length :]
-        for channel, value in zip(self.channels, values):
-            self.series[channel].append(value)
-            self.series[channel] = self.series[channel][-self.length :]
+    def clear(self):
+        self._end = 0
+        self.count = 0
+
+    def extend(self, t, y):
+        t = np.asarray(t, float)[-self.capacity :]
+        y = np.asarray(y, float)[-self.capacity :]
+        n = len(t)
+        idx = (self._end + np.arange(n)) % self.capacity
+        self._t[idx] = t
+        self._y[idx] = y
+        self._end = (self._end + n) % self.capacity
+        self.count = min(self.count + n, self.capacity)
+
+    def view(self):
+        """(t, valeurs) dans l'ordre chronologique (copies)."""
+        idx = (self._end - self.count + np.arange(self.count)) % self.capacity
+        return self._t[idx], self._y[idx]
