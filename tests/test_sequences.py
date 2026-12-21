@@ -237,17 +237,6 @@ SEQUENCES = {
     "aero": lambda r: AeroMesure(1, r, r.lock),
 }
 
-NOT_INTERRUPTIBLE_WHILE_MOVING = pytest.mark.xfail(
-    strict=True,
-    reason="Bogue connu : InertiaMesure ne vérifie pas l'interruption en attendant "
-    "l'arrêt du robot ; elle attend la fin du mouvement.",
-)
-NOT_INTERRUPTIBLE_DURING_DWELL = pytest.mark.xfail(
-    strict=True,
-    reason="Bogue connu : AeroMesure attend 3 s d'un bloc (msleep(3000)) à chaque "
-    "angle ; l'interruption n'est vue qu'après.",
-)
-
 
 def run_with_interrupt(make_seq, when, move_ms=5000):
     """Lance la séquence et demande l'interruption au premier instant où when(robot)."""
@@ -280,7 +269,7 @@ def dwelling_after_second_move(robot):
     "name",
     [
         "calibration",
-        pytest.param("inertia", marks=NOT_INTERRUPTIBLE_WHILE_MOVING),
+        "inertia",
         "aero",
     ],
 )
@@ -291,7 +280,7 @@ def test_interrupt_while_moving_stops_quickly(qapp, sweep, name):
     assert harness.interruption_latency_ms <= INTERRUPT_DEADLINE_MS
 
 
-@pytest.mark.parametrize("name", [pytest.param("aero", marks=NOT_INTERRUPTIBLE_DURING_DWELL)])
+@pytest.mark.parametrize("name", ["aero"])
 def test_interrupt_during_measurement_dwell_stops_quickly(qapp, sweep, name):
     robot, harness = run_with_interrupt(SEQUENCES[name], dwelling_after_second_move)
 
@@ -303,15 +292,7 @@ def test_interrupt_during_measurement_dwell_stops_quickly(qapp, sweep, name):
     "name",
     [
         "calibration",
-        pytest.param(
-            "inertia",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=SimulationTimeout,
-                reason="Bogue connu : sans nouvelles données RTDE, InertiaMesure garde "
-                "la dernière vitesse (en mouvement) et boucle sans fin, même interrompue.",
-            ),
-        ),
+        "inertia",
         "aero",
     ],
 )
@@ -335,53 +316,157 @@ def test_connection_lost_mid_move_then_interrupted(qapp, sweep, name):
     assert harness.interruption_latency_ms <= INTERRUPT_DEADLINE_MS
 
 
-# --- Bogues connus ---
+# --- Anciens bogues (corrigés par wait_until_stopped / interruptible_sleep) ---
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=SimulationTimeout,
-    reason="Bogue connu : AeroMesure attend une vitesse exactement nulle (> 0) ; "
-    "avec du bruit de capteur au repos, la séquence ne se termine jamais.",
-)
-def test_aero_tolerates_speed_noise_at_rest(qapp, sweep):
+def completion(seq):
+    """Signal émis en fin normale de séquence."""
+    for name in ("Calibration_Data", "inertia_done", "Mesure_aero_done"):
+        if hasattr(seq, name):
+            return collect(getattr(seq, name))
+
+
+@pytest.mark.parametrize("name", list(SEQUENCES))
+def test_speed_noise_at_rest_does_not_block(qapp, sweep, name):
+    """Le repos est donné par le contrôleur (isSteady), pas par une vitesse nulle."""
     robot = FakeRobot()
     robot.rest_speed_noise = 1e-4
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+    harness = SequenceHarness(seq, robot, max_sim_ms=10 * 60 * 1000)
+
+    harness.run()
+
+    assert len(done) == 1
+    assert harness.failures == []
+
+
+@pytest.mark.parametrize("name", list(SEQUENCES))
+def test_sequence_waits_for_first_robot_data(qapp, sweep, name):
+    robot = FakeRobot()
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+    harness = SequenceHarness(seq, robot, data_starts_ms=5000)
+
+    harness.run()
+
+    assert robot.commands[0].t_ms >= 5000
+    assert len(done) == 1
+    assert harness.failures == []
+
+
+@pytest.mark.parametrize("name", list(SEQUENCES))
+def test_no_robot_data_at_all_fails_without_moving(qapp, sweep, name):
+    robot = FakeRobot()
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+    harness = SequenceHarness(seq, robot, data_starts_ms=10**9)
+
+    harness.run()
+
+    assert robot.commands == []
+    assert done == []
+    assert len(harness.failures) == 1
+
+
+# --- Échecs signalés au lieu d'une attente sans fin ---
+
+
+@pytest.mark.parametrize("name", list(SEQUENCES))
+def test_connection_lost_mid_move_without_interruption_fails(qapp, sweep, name):
+    """Données robot coupées, personne n'interrompt : erreur rapide, plus de mouvement."""
+    robot = FakeRobot(move_ms=5000)
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+    harness = SequenceHarness(seq, robot, max_sim_ms=60_000)
+
+    def on_tick(h):
+        if h.data_stops_ms is None and len(robot.commands) == 2 and robot.moving:
+            h.data_stops_ms = robot.t_ms
+
+    harness.on_tick = on_tick
+    harness.run()
+
+    assert len(robot.commands) == 2
+    assert done == []
+    assert len(harness.failures) == 1
+    stale_ms = seq.STALE_AFTER_S * 1000
+    assert harness.finished_at_ms - harness.data_stops_ms <= stale_ms + 2 * seq.POLL_MS
+
+
+@pytest.mark.parametrize("name", list(SEQUENCES))
+def test_refused_move_fails(qapp, sweep, name):
+    robot = FakeRobot()
+    robot.refuse_moves = True
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+    harness = SequenceHarness(seq, robot)
+
+    harness.run()
+
+    assert done == []
+    assert len(harness.failures) == 1
+    assert harness.finished_at_ms < 1000  # tout de suite, pas après le délai de mouvement
+
+
+def test_move_that_never_ends_times_out(qapp, sweep):
+    robot = FakeRobot(move_ms=10**9)
     seq = AeroMesure(1, robot, robot.lock)
+    harness = SequenceHarness(seq, robot, max_sim_ms=10 * 60 * 1000)
 
-    SequenceHarness(seq, robot, max_sim_ms=10 * 60 * 1000).run()
+    harness.run()
+
+    assert len(robot.commands) == 1
+    assert len(harness.failures) == 1
+    assert harness.finished_at_ms <= (seq.MOVE_TIMEOUT_S + 1) * 1000
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=SimulationTimeout,
-    reason="Bogue connu : LoadcellTare attend une vitesse exactement nulle (> 0) ; "
-    "avec du bruit de capteur au repos, la séquence ne se termine jamais.",
-)
-def test_calibration_tolerates_speed_noise_at_rest(qapp):
+def test_calibration_fails_without_loadcell_reading(qapp):
     robot = FakeRobot()
-    robot.rest_speed_noise = 1e-4
     seq = LoadcellTare(robot, robot.lock)
+    results = collect(seq.Calibration_Data)
+    harness = SequenceHarness(seq, robot)
+    seq.loadcell_reading = lambda: None
 
-    SequenceHarness(seq, robot, max_sim_ms=10 * 60 * 1000).run()
+    harness.run()
+
+    assert len(robot.commands) == 1
+    assert results == []
+    assert len(harness.failures) == 1
 
 
-@pytest.mark.parametrize(
-    "make_seq",
-    [
-        pytest.param(lambda r: LoadcellTare(r, r.lock), id="calibration"),
-        pytest.param(lambda r: InertiaMesure(r, r.lock, 1.0, 1.0), id="inertia"),
-        pytest.param(lambda r: AeroMesure(1, r, r.lock), id="aero"),
-    ],
-)
-@pytest.mark.xfail(
-    strict=True,
-    raises=TypeError,
-    reason="Bogue connu : si aucune donnée RTDE n'est encore arrivée, la vitesse vaut "
-    "None et la comparaison `None > 0` fait planter le thread.",
-)
-def test_sequence_waits_for_first_robot_data(qapp, sweep, make_seq):
+# --- Fin de mouvement : le statut asynchrone doit avoir changé ---
+
+
+@pytest.mark.parametrize("name", list(SEQUENCES))
+def test_waits_for_moves_that_start_late(qapp, sweep, name, rng):
+    """Juste après l'envoi, le robot n'a pas encore démarré : il est au repos et
+    aucune opération ne tourne. La séquence ne doit pas croire le mouvement fini."""
     robot = FakeRobot()
-    seq = make_seq(robot)
+    robot.async_start_delay_ms = 120
+    R_true = random_rotation(rng, max_angle=0.3)
+    robot.wrench_model = model(R_true, EMPTY)
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+    harness = SequenceHarness(seq, robot)
 
-    SequenceHarness(seq, robot, data_starts_ms=5000).run()
+    harness.run()
+
+    assert_never_preempts(robot)
+    assert len(robot.motion_ends) == len(robot.commands)
+    assert len(done) == 1
+    if name == "calibration":  # lectures prises robot stabilisé
+        assert_allclose(config.R_LC_TO_TCP, R_true, atol=1e-9)
+
+@pytest.mark.parametrize("name", ["calibration", "inertia"])
+def test_next_move_waits_until_robot_is_steady(qapp, sweep, name):
+    """Le contrôleur peut déclarer le robot au repos bien après la fin du mouvement."""
+    robot = FakeRobot()
+    robot.steady_delay_ms = 400  # plus long que la pause de stabilisation (300 ms)
+    seq = SEQUENCES[name](robot)
+    done = completion(seq)
+
+    SequenceHarness(seq, robot).run()
+
+    assert all(c.robot_was_steady for c in robot.commands)
+    assert len(done) == 1

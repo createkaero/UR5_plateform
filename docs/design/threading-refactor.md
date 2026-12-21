@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–2 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–3 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -133,7 +133,8 @@ flowchart LR
 - The loadcell reader assumes every 31 bytes form one frame. A single lost or
   extra byte would misalign every following frame and silently produce garbage
   values; corrupted frames and dropped samples are not detected either.
-- Known bugs, each pinned by a strict `xfail` test:
+- Known bugs, each pinned by a strict `xfail` test (bugs 1–5 fixed in merge 3,
+  where the markers were removed and the tests strengthened):
 
 | # | Bug | Test |
 |---|---|---|
@@ -249,24 +250,31 @@ flowchart LR
 ### 2.3 Sequences
 
 - Constructors take the state sources (`robot_state: Callable[[], RobotState | None]`,
-  and for calibration `wrench_state`), instead of `MainWindow` connecting
+  and for calibration `loadcell_reading`, the last raw reading, until merge 5
+  replaces it with `wrench_state`), instead of `MainWindow` connecting
   signals to `on_tcp` / `on_reading`. Those slots and all `.connect(seq.on_*)`
   calls are deleted, so nothing runs on the GUI thread per sample.
 - One shared helper replaces the three copied wait loops:
 
   ```python
-  def wait_until_stopped(self, *, timeout_s, stale_after_s=0.5) -> bool:
-      """Poll every 50 ms. Returns True when the robot is at rest, False if
-      interruption was requested. Raises RobotDataLost if no fresh state for
-      stale_after_s, or the move does not finish within timeout_s."""
+  token = self.start_move(self.rtde_c.moveL, pose, speed, accel)  # async
+  if not self.wait_until_stopped(token):   # False: interruption requested
+      return
+  # raises RobotDataLost (no fresh state for STALE_AFTER_S = 0.5 s) or
+  # MoveTimeout (MOVE_TIMEOUT_S = 120 s); run() turns both into `failed`
   ```
 
+  `start_move` reads `getAsyncOperationProgressEx().changeCount()` and sends
+  the move under one `rtde_lock` hold, and fails at once if the robot refuses
+  the move (`False`). `wait_until_stopped` polls every 50 ms.
+
   **"At rest" criterion (decides Q2).** Each poll, under `rtde_lock`:
-  1. Wait until the async operation has finished:
-     `rtde_c.getAsyncOperationProgressEx()` reports no operation running. The
-     ur_rtde docs say this detects the end of an operation even if it was too
-     short to see its start, so the blind `msleep(500)` after each command goes
-     away.
+  1. Wait until the async operation has finished: the status `changeCount()`
+     differs from the token (the move has started, even if it was too short to
+     be seen running) and `isAsyncOperationRunning()` is false. Right after the
+     command the robot may not have started yet and still looks steady; the
+     token comparison covers that, so the blind `msleep(500)` after each
+     command goes away.
   2. Then wait until `rtde_c.isSteady()` is true: the controller's own "fully at
      rest" flag, so there is no speed threshold to tune and noise cannot hang
      the wait.
@@ -284,12 +292,21 @@ flowchart LR
   The helper fixes bugs 1, 2 and 5 (interruption checked on every poll, stale or
   missing data handled) and bug 4 (no exact-zero speed test; decides Q5).
 
-  `FakeRobot` gets matching fakes: the async operation runs until the move
-  ends, and `isSteady()` turns true `SETTLE_MS` after the stop, which the
-  harness already models.
+  Before the first move, `wait_for_robot_data()` waits up to 10 s for a fresh
+  `RobotState` (fixes bug 5 instead of crashing), and fails without moving if
+  none arrives.
+
+  `FakeRobot` gets matching fakes: a `changeCount()` that changes when a move
+  starts and ends, an optional delay before an async move starts (the robot is
+  still at rest meanwhile), `isSteady()` true a configurable delay after the
+  stop (50 ms by default, shorter than the 250 ms of post-stop vibration, so
+  the calibration's 300 ms settle stays necessary), and refused moves.
 - `interruptible_sleep(ms)` replaces long `msleep` calls (fixes bug 3).
-- Sequence objects are no longer kept alive with live connections. They are
-  deleted when finished (`finished` → `deleteLater`).
+- Errors (`SequenceError`, or any exception from `rtde_c`) end the run with the
+  `failed(str)` signal, shown by `MainWindow` as a message, instead of killing
+  the thread silently. An interruption still ends it quietly.
+- With no per-sample connections left, sequence objects need no clean-up when
+  they finish; the temporary disconnection logic of merge 1 is removed.
 - The calibration's two-pass flow (`_on_calibration_data` restarts the same
   thread after the user adds the object) is kept as is.
 - **Calibration samples are 1 s averages instead of one raw packet.** Today each

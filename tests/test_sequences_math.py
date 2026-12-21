@@ -80,13 +80,9 @@ def test_data_transformation_leaves_only_payload(rng):
     rv = np.array([0.3, -0.4, 0.1])
     empty = synth_readings([rv], config.R_LC_TO_TCP, **EMPTY)[0]
     payload = synth_readings([rv], config.R_LC_TO_TCP, **PAYLOAD)[0]
-    stub = SimpleNamespace(
-        _last_reading=tuple(empty + payload),
-        _last_tcp=[0.2, 0.127, 0.798, *rv],
-        **EMPTY,
-    )
+    stub = SimpleNamespace(**EMPTY)
 
-    out = LoadcellTare.Data_transformation(stub)
+    out = LoadcellTare.Data_transformation(stub, tuple(empty + payload), rv)
 
     assert_allclose(out, payload, atol=1e-9)
 
@@ -109,9 +105,9 @@ def test_full_two_pass_calibration_pipeline(rng):
         empty_readings,
         synth_readings(rotvecs, R_true, **PAYLOAD),
     ):
-        stage1._last_reading = tuple(x_empty + x_payload)
-        stage1._last_tcp = [0, 0, 0, *rv]
-        transformed.append(LoadcellTare.Data_transformation(stage1))
+        transformed.append(
+            LoadcellTare.Data_transformation(stage1, tuple(x_empty + x_payload), rv)
+        )
     b_f2, w2, b_t2, r2 = estimer_biais_et_gravite(transformed, rotvecs)
 
     assert_allclose(config.R_LC_TO_TCP, R_true, atol=1e-9)

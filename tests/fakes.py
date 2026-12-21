@@ -1,16 +1,18 @@
 """Robot UR5 et loadcell simulés pour tester les séquences sans matériel.
 
-Le temps est simulé : chaque msleep() de la séquence fait avancer l'horloge,
-bouger le robot et livre le nouvel état à la séquence. Tout s'exécute dans
-le thread du test (on appelle run() directement), donc c'est déterministe.
+Le temps est simulé : chaque msleep() de la séquence fait avancer l'horloge
+par pas de TICK_MS ; à chaque pas le robot bouge et le harness publie le
+nouvel état, comme le thread de réception RTDE. Tout s'exécute dans le
+thread du test (on appelle run() directement), donc c'est déterministe.
 
-Seul SequenceHarness._deliver_state dépend de la façon dont les séquences
-reçoivent les données (aujourd'hui : slots on_tcp / on_reading). Les tests
+Seul SequenceHarness._publish dépend de la façon dont les séquences
+reçoivent les données (sources robot_state / loadcell_reading). Les tests
 n'inspectent que ce qui est observable : commandes envoyées au robot,
 signaux émis, données collectées.
 """
 
 from dataclasses import dataclass
+from ur5_plateform.robot_state import RobotState
 import numpy as np
 import threading
 
@@ -18,10 +20,32 @@ IK_OFFSET = 100.0  # joints simulés = pose + IK_OFFSET (IK inversible et reconn
 MOVING_SPEED = [0.05, 0.04, 0.03, 0.2, 0.15, 0.1]  # vitesse TCP pendant un mouvement
 MOTION_DISTURBANCE = 50.0  # effort parasite ajouté aux lectures pendant un mouvement
 SETTLE_MS = 250  # vibrations résiduelles après l'arrêt (lectures encore faussées)
+# isSteady() devient vrai peu après l'arrêt, avant la fin des vibrations : la
+# pause de stabilisation de la calibration reste nécessaire.
+STEADY_DELAY_MS = 50
 
 
-class SimulationTimeout(Exception):
-    """La séquence n'a pas terminé dans le temps simulé alloué."""
+@dataclass(frozen=True)
+class FakeAsyncStatus:
+    """Comme rtde_control.AsyncOperationStatus (sous-ensemble utilisé)."""
+
+    running: bool
+    change_count: int
+
+    def isAsyncOperationRunning(self):
+        return self.running
+
+    def changeCount(self):
+        return self.change_count
+
+
+class SimulationTimeout(BaseException):
+    """La séquence n'a pas terminé dans le temps simulé alloué.
+
+    BaseException : RobotSequence.run() rattrape Exception pour la signaler
+    à l'utilisateur ; une séquence bloquée doit au contraire faire échouer
+    le test.
+    """
 
 
 @dataclass
@@ -33,6 +57,7 @@ class Command:
     accel: float = None
     asynchronous: bool = None
     robot_was_moving: bool = False
+    robot_was_steady: bool = True
 
 
 class FakeRobot:
@@ -48,8 +73,15 @@ class FakeRobot:
         self.rest_speed_noise = 0.0  # bruit de vitesse au repos (rad/s, m/s)
         self.wrench_model = lambda pose: np.zeros(6)  # lecture loadcell au repos
         self.on_command = None  # rappel(Command) pour injecter des événements
+        # Délai entre l'envoi d'un mouvement asynchrone et son démarrage réel
+        # (le statut asynchrone ne change qu'au démarrage)
+        self.async_start_delay_ms = 0
+        self.refuse_moves = False  # moveJ / moveL retournent False
+        self.steady_delay_ms = STEADY_DELAY_MS
         self._target = None
         self._t_end = None
+        self._pending = None  # (cible, instant de démarrage)
+        self._change_count = 0
         self._rng = np.random.default_rng(0)
 
     # --- API rtde_control utilisée par les séquences ---
@@ -58,12 +90,19 @@ class FakeRobot:
         return [float(v) + IK_OFFSET for v in pose]
 
     def moveJ(self, q, speed, accel, asynchronous=False):
-        self._start_move("moveJ", [v - IK_OFFSET for v in q], speed, accel, asynchronous)
-        return True
+        return self._start_move("moveJ", [v - IK_OFFSET for v in q], speed, accel, asynchronous)
 
     def moveL(self, pose, speed, accel, asynchronous=False):
-        self._start_move("moveL", list(pose), speed, accel, asynchronous)
-        return True
+        return self._start_move("moveL", list(pose), speed, accel, asynchronous)
+
+    def getAsyncOperationProgressEx(self):
+        return FakeAsyncStatus(self.moving, self._change_count)
+
+    def isSteady(self):
+        # Mouvement envoyé mais pas encore démarré : le robot est encore au repos
+        if self.moving:
+            return False
+        return not self.motion_ends or self.t_ms - self.motion_ends[-1] >= self.steady_delay_ms
 
     # --- simulation ---
 
@@ -72,24 +111,40 @@ class FakeRobot:
         return self._target is not None
 
     def _start_move(self, name, target, speed, accel, asynchronous):
+        if self.refuse_moves:
+            return False
         cmd = Command(
             self.t_ms, name, [float(v) for v in target], speed, accel, asynchronous,
-            robot_was_moving=self.moving,
+            robot_was_moving=self.moving or self._pending is not None,
+            robot_was_steady=self.isSteady(),
         )
         self.commands.append(cmd)
-        self._target = cmd.target
-        self._t_end = self.t_ms + self.move_ms
+        if asynchronous and self.async_start_delay_ms:
+            self._pending = (cmd.target, self.t_ms + self.async_start_delay_ms)
+        else:
+            self._begin(cmd.target, self.t_ms)
         if not asynchronous:  # appel bloquant : le mouvement se termine avant le retour
             self.advance(self.move_ms)
         if self.on_command:
             self.on_command(cmd)
+        return True
+
+    def _begin(self, target, t_start):
+        self._target = target
+        self._t_end = t_start + self.move_ms
+        self._change_count += 1  # démarrage de l'opération asynchrone
 
     def advance(self, ms):
         self.t_ms += ms
+        if self._pending is not None and self.t_ms >= self._pending[1]:
+            target, t_start = self._pending
+            self._pending = None
+            self._begin(target, t_start)
         if self.moving and self.t_ms >= self._t_end:
             self.pose = self._target
             self.motion_ends.append(self._t_end)
             self._target = None
+            self._change_count += 1  # fin de l'opération asynchrone
 
     def tcp_speed(self):
         if self.moving:
@@ -135,8 +190,16 @@ class SequenceHarness:
         # msleep de la séquence : permet d'injecter des événements au bon instant.
         self.on_tick = None
         self.sleeps = []
+        self.failures = []  # messages du signal failed
+        self.latest_state = None  # dernier RobotState publié
+        self.latest_reading = None  # dernière lecture loadcell publiée
         sequence.msleep = self._sleep
         sequence.isInterruptionRequested = lambda: self.interrupt
+        sequence.clock = lambda: self.robot.t_ms / 1000.0
+        sequence.robot_state = lambda: self.latest_state
+        if hasattr(sequence, "loadcell_reading"):
+            sequence.loadcell_reading = lambda: self.latest_reading
+        sequence.failed.connect(self.failures.append)
 
     TICK_MS = 10
 
@@ -150,16 +213,19 @@ class SequenceHarness:
     def interruption_latency_ms(self):
         return self.finished_at_ms - self.interrupt_at_ms
 
-    def _deliver_state(self):
-        """Adaptateur : comment l'état du robot / de la loadcell atteint la séquence."""
+    def _publish(self):
+        """Adaptateur : publie l'état comme les threads de réception RTDE et loadcell.
+
+        Quand les données s'arrêtent (perte de connexion), le dernier état
+        reste publié et vieillit, comme RTDEReceiveWorker.latest.
+        """
         r = self.robot
         if r.t_ms < self.data_starts_ms:
             return
         if self.data_stops_ms is not None and r.t_ms >= self.data_stops_ms:
             return
-        self.seq.on_tcp(list(r.pose), r.joints(), r.tcp_speed())
-        if hasattr(self.seq, "on_reading"):
-            self.seq.on_reading(r.reading())
+        self.latest_state = RobotState(r.t_ms / 1000.0, tuple(r.pose), tuple(r.joints()), tuple(r.tcp_speed()))
+        self.latest_reading = r.reading()
 
     def _sleep(self, ms):
         # Une séquence ne doit jamais attendre en gardant le verrou RTDE
@@ -170,14 +236,14 @@ class SequenceHarness:
             step = min(self.TICK_MS, remaining)
             self.robot.advance(step)
             remaining -= step
+            self._publish()
             if self.on_tick:
                 self.on_tick(self)
         if self.robot.t_ms > self.max_sim_ms:
             raise SimulationTimeout(f"toujours en cours après {self.robot.t_ms} ms simulées")
-        self._deliver_state()
 
     def run(self):
-        self._deliver_state()  # les données RTDE circulent déjà avant le démarrage
+        self._publish()  # les données RTDE circulent déjà avant le démarrage
         self.seq.run()
         self.finished_at_ms = self.robot.t_ms
 
@@ -189,10 +255,9 @@ from PyQt6.QtCore import pyqtSignal  # noqa: E402
 
 
 class FakeReceiveWorker(QObject):
-    """Porte le signal de RTDEReceiveWorker ; émis à la main par les tests."""
+    """Comme RTDEReceiveWorker vu par MainWindow : un `latest` posé par les tests."""
 
-    data_updated = pyqtSignal(object, object, object)
-    latest = None  # RobotState, posé par les tests
+    latest = None  # RobotState
 
 
 class FakeLoadcellWorker(QObject):

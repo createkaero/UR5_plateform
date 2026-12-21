@@ -54,8 +54,8 @@ class MainWindow(QMainWindow):
         self.action_worker = None
         self.tcp_list = []
         self.connection_lost = False
-        # Connexions (signal, slot) de chaque séquence en cours, voir _start_sequence
-        self._sequence_links = {}
+        # Séquences dont le signal failed est déjà branché, voir _start_sequence
+        self._sequences_watched = set()
 
         # Vérification légère de l'état de connexion
         self.health_timer = QTimer(self)
@@ -339,47 +339,46 @@ class MainWindow(QMainWindow):
 
     # --- SÉQUENCES ---
 
-    def _start_sequence(self, seq, *, loadcell=False):
-        """Branche la séquence sur les données robot (et loadcell), puis la démarre.
+    def _latest_robot_state(self):
+        """Source robot_state des séquences : dernier RobotState, None sans données.
 
-        Les slots on_tcp / on_reading d'une séquence s'exécutent sur le thread
-        GUI à chaque échantillon. Ils ne restent donc connectés que pendant
-        que la séquence tourne : avant, chaque séquence lancée restait
-        branchée jusqu'à la fermeture de l'application, et l'interface
-        ralentissait un peu plus à chaque calibration ou mesure.
+        Appelée depuis le thread de la séquence : simples lectures d'attributs.
+        """
+        worker = self.receive_worker
+        return worker.latest if worker is not None else None
+
+    def _latest_loadcell_reading(self):
+        """Source loadcell_reading de la calibration : dernière lecture brute."""
+        return self.wrench_processor.last_raw
+
+    def _start_sequence(self, seq, *, loadcell=False):
+        """Vérifie les préconditions puis démarre la séquence (False si refusée).
+
+        Les séquences lisent l'état robot / loadcell elles-mêmes via les
+        sources données à leur construction : rien ne s'exécute sur le
+        thread GUI pour elles pendant qu'elles tournent.
         """
         if self.receive_worker is None or (loadcell and self.loadcell_worker is None):
             # Sans données, la séquence ferait bouger le robot pour rien
             QMessageBox.warning(
                 self, "Séquence", "Robot ou loadcell non connecté : séquence annulée."
             )
-            return
-        self._disconnect_sequence(seq)  # redémarrage (2e passe de calibration)
-        links = [
-            (seq.finished, self._on_sequence_finished),
-            (self.receive_worker.data_updated, seq.on_tcp),
-        ]
-        if loadcell:
-            links.append((self.loadcell_worker.reading_updated, seq.on_reading))
-        for signal, slot in links:
-            signal.connect(slot)
-        self._sequence_links[seq] = links
+            return False
+        if self.jog_page.freehand_active:
+            # isSteady() est toujours faux en mode freehand : la séquence ne
+            # verrait jamais la fin d'un mouvement
+            QMessageBox.warning(
+                self, "Séquence", "Désactivez le mode freehand avant de lancer une séquence."
+            )
+            return False
+        if seq not in self._sequences_watched:  # la calibration redémarre le même objet
+            seq.failed.connect(self._on_sequence_failed)
+            self._sequences_watched.add(seq)
         seq.start()
+        return True
 
-    def _on_sequence_finished(self):
-        seq = self.sender()
-        # La calibration redémarre le même thread pour sa 2e passe ; si la fin
-        # de la 1re passe est traitée après ce redémarrage, on garde tout.
-        # (QThread.isRunning() est déjà faux pendant l'émission de finished.)
-        if seq is not None and not seq.isRunning():
-            self._disconnect_sequence(seq)
-
-    def _disconnect_sequence(self, seq):
-        for signal, slot in self._sequence_links.pop(seq, []):
-            try:
-                signal.disconnect(slot)
-            except (TypeError, RuntimeError):
-                pass  # déjà déconnecté, ou worker détruit depuis
+    def _on_sequence_failed(self, message):
+        QMessageBox.warning(self, "Séquence", message)
 
     def _on_loadcell_tare_requested(self):
         if self.wrench_processor.tare_from_last_reading():
@@ -393,7 +392,13 @@ class MainWindow(QMainWindow):
             self, "LoadCell", "Démarrage de la calibration. Le robot va bouger!"
         )
         self.calibration_a_vide_faite = False
-        self.calib = LoadcellTare(self.rtde_c, self.rtde_lock, parent=self)
+        self.calib = LoadcellTare(
+            self.rtde_c,
+            self.rtde_lock,
+            robot_state=self._latest_robot_state,
+            loadcell_reading=self._latest_loadcell_reading,
+            parent=self,
+        )
         self.calib.Calibration_Data.connect(self._on_calibration_data)
         self._start_sequence(self.calib, loadcell=True)
 
@@ -447,6 +452,7 @@ class MainWindow(QMainWindow):
             self.rtde_lock,
             self.vitesse_cible,
             self.acceleration_cible,
+            robot_state=self._latest_robot_state,
             parent=self,
         )
         self.inertia.inertia_done.connect(self._on_inertia_done)
@@ -463,7 +469,13 @@ class MainWindow(QMainWindow):
         )
         QMessageBox.warning(self, "LoadCell", "Le robot va bouger!!!!")
         self.type = 1
-        self.aero = AeroMesure(self.type, self.rtde_c, self.rtde_lock, parent=self)
+        self.aero = AeroMesure(
+            self.type,
+            self.rtde_c,
+            self.rtde_lock,
+            robot_state=self._latest_robot_state,
+            parent=self,
+        )
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
         self._start_sequence(self.aero)
 
@@ -475,7 +487,13 @@ class MainWindow(QMainWindow):
         )
         QMessageBox.warning(self, "LoadCell", "Le robot va bouger!!!!")
         self.type = 2
-        self.aero = AeroMesure(self.type, self.rtde_c, self.rtde_lock, parent=self)
+        self.aero = AeroMesure(
+            self.type,
+            self.rtde_c,
+            self.rtde_lock,
+            robot_state=self._latest_robot_state,
+            parent=self,
+        )
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
         self._start_sequence(self.aero)
 
@@ -487,7 +505,13 @@ class MainWindow(QMainWindow):
         )
         QMessageBox.warning(self, "LoadCell", "Le robot va bouger!!!!")
         self.type = 3
-        self.aero = AeroMesure(self.type, self.rtde_c, self.rtde_lock, parent=self)
+        self.aero = AeroMesure(
+            self.type,
+            self.rtde_c,
+            self.rtde_lock,
+            robot_state=self._latest_robot_state,
+            parent=self,
+        )
         self.aero.Mesure_aero_done.connect(self._Mesure_Aero_Done)
         self._start_sequence(self.aero)
 

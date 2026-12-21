@@ -66,16 +66,15 @@ def test_robot_state_is_immutable_and_uses_tuples():
     assert 0 <= state.age_s() < 1.0
 
 
-def test_main_window_does_not_subscribe_to_robot_data(win, monkeypatch):
+def test_connecting_starts_the_receive_worker(win, monkeypatch):
     from ur5_plateform.ui import main_window
 
     monkeypatch.setattr(main_window, "RTDEReceiveWorker", ConnectableReceiveWorker)
     win._on_connected_ok(SimpleNamespace())
     win.health_timer.stop()
 
-    worker = win.receive_worker
-    assert worker.started
-    assert worker.receivers(worker.data_updated) == 0
+    assert win.receive_worker.started
+    assert win._robot_state() is IDLE_STATE  # rien de reçu encore
 
 
 def test_idle_state_before_any_robot_data(win):

@@ -1,8 +1,19 @@
-"""Séquences automatiques : inertie, aéro et calibration."""
+"""Séquences automatiques : inertie, aéro et calibration.
+
+Chaque séquence tourne dans son propre QThread et lit l'état du robot (et
+de la loadcell pour la calibration) quand elle en a besoin, via des sources
+fournies à la construction : rien ne s'exécute sur le thread GUI pour elle.
+
+Attente de fin de mouvement (RobotSequence.wait_until_stopped) : le
+mouvement asynchrone doit être terminé (getAsyncOperationProgressEx) puis le
+robot au repos selon le contrôleur (isSteady), sans seuil de vitesse.
+L'interruption est vérifiée à chaque scrutation (POLL_MS), et une perte des
+données robot ou un mouvement trop long arrêtent la séquence avec une erreur
+(signal failed) au lieu de la bloquer.
+"""
 
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtCore import pyqtSlot
 from .calibration import estimer_biais_et_gravite
 from .config import ACCELERATION
 from .config import Calibration_point
@@ -13,6 +24,8 @@ from scipy.spatial.transform import Rotation as R
 from . import config
 import math
 import numpy as np
+import time
+import traceback
 
 
 def points_balayage(axe, debut_deg, fin_deg, pas_deg):
@@ -25,128 +38,225 @@ def points_balayage(axe, debut_deg, fin_deg, pas_deg):
     return points
 
 
-class InertiaMesure(QThread):
-    inertia_done = pyqtSignal()
+class SequenceError(Exception):
+    """Arrête la séquence ; le message est montré à l'utilisateur."""
 
-    def __init__(self, rtde_c, lock, vitesse_cible, acceleration_cible, parent=None):
+
+class RobotDataLost(SequenceError):
+    pass
+
+
+class MoveTimeout(SequenceError):
+    pass
+
+
+class RobotSequence(QThread):
+    """Base des séquences : attentes interruptibles et fin de mouvement fiable."""
+
+    failed = pyqtSignal(str)
+
+    POLL_MS = 50
+    MOVE_TIMEOUT_S = 120.0  # bien au-delà du plus long mouvement des séquences
+    FIRST_DATA_TIMEOUT_S = 10.0
+    STALE_AFTER_S = 0.5  # le robot publie toutes les 2 ms
+
+    def __init__(self, rtde_c, lock, robot_state=None, parent=None):
         super().__init__(parent)
         self.rtde_c, self.lock = rtde_c, lock
-        self._last_tcp_speed = None
+        # () -> RobotState | None : dernier état publié par le thread de réception
+        self.robot_state = robot_state
+        self.clock = time.monotonic  # même horloge que RobotState.timestamp
+
+    # --- exécution ---
+
+    def run(self):
+        try:
+            self.run_sequence()
+        except SequenceError as e:
+            self.failed.emit(str(e))
+        except Exception as e:  # erreur RTDE ou de calcul : ne pas tuer le thread en silence
+            traceback.print_exc()
+            self.failed.emit(f"{type(e).__name__}: {e}")
+
+    def run_sequence(self):
+        raise NotImplementedError
+
+    # --- attentes ---
+
+    def interruptible_sleep(self, ms):
+        """Attend ms millisecondes ; False dès qu'une interruption est demandée."""
+        remaining = ms
+        while remaining > 0:
+            if self.isInterruptionRequested():
+                return False
+            step = min(self.POLL_MS, remaining)
+            self.msleep(step)
+            remaining -= step
+        return not self.isInterruptionRequested()
+
+    def fresh_state(self):
+        """Dernier état robot ; RobotDataLost s'il est trop vieux."""
+        state = self.robot_state()
+        if state is None or self.clock() - state.timestamp > self.STALE_AFTER_S:
+            raise RobotDataLost("Plus de données du robot : séquence arrêtée.")
+        return state
+
+    def wait_for_robot_data(self):
+        """Avant le premier mouvement : attend que l'état du robot arrive."""
+        waited_ms = 0
+        while True:
+            if self.isInterruptionRequested():
+                return False
+            state = self.robot_state()
+            if state is not None and self.clock() - state.timestamp <= self.STALE_AFTER_S:
+                return True
+            if waited_ms >= self.FIRST_DATA_TIMEOUT_S * 1000:
+                raise RobotDataLost("Aucune donnée du robot : séquence annulée.")
+            self.msleep(self.POLL_MS)
+            waited_ms += self.POLL_MS
+
+    def start_move(self, command, *args):
+        """Envoie un mouvement asynchrone ; retourne le jeton pour wait_until_stopped."""
+        with self.lock:
+            token = self.rtde_c.getAsyncOperationProgressEx().changeCount()
+            accepted = command(*args, True)  # asynchronous=True
+        if accepted is False:
+            raise SequenceError("Mouvement refusé par le robot : séquence arrêtée.")
+        return token
+
+    def wait_until_stopped(self, token):
+        """True quand le mouvement lancé après `token` est fini et le robot au repos.
+
+        False si une interruption est demandée. Le mouvement est fini quand le
+        statut asynchrone a changé depuis l'envoi (il a donc démarré, même s'il
+        était trop court pour être vu en cours) et qu'aucune opération ne
+        tourne. Lève RobotDataLost / MoveTimeout plutôt que d'attendre sans fin.
+        """
+        waited_ms = 0
+        while True:
+            if self.isInterruptionRequested():
+                return False
+            self.fresh_state()
+            with self.lock:
+                status = self.rtde_c.getAsyncOperationProgressEx()
+                done = status.changeCount() != token and not status.isAsyncOperationRunning()
+                if done and self.rtde_c.isSteady():
+                    return True
+            if waited_ms >= self.MOVE_TIMEOUT_S * 1000:
+                raise MoveTimeout("Le mouvement ne se termine pas : séquence arrêtée.")
+            self.msleep(self.POLL_MS)
+            waited_ms += self.POLL_MS
+
+
+class InertiaMesure(RobotSequence):
+    inertia_done = pyqtSignal()
+
+    def __init__(
+        self, rtde_c, lock, vitesse_cible, acceleration_cible, robot_state=None, parent=None
+    ):
+        super().__init__(rtde_c, lock, robot_state, parent)
         self.vitesse_cible = vitesse_cible
         self.acceleration_cible = acceleration_cible
 
-    @pyqtSlot(object, object, object)
-    def on_tcp(self, pose, joints, speed):  # reçoit RTDEReceiveWorker.data_updated
-        self._last_tcp_speed = np.linalg.norm(speed[3:])
-
-    def run(self):
-
+    def run_sequence(self):
+        if not self.wait_for_robot_data():
+            return
         for point in Inertia_point:
             if self.isInterruptionRequested():
                 return
-            with self.lock:
-                self.rtde_c.moveL(
-                    point,
-                    self.vitesse_cible,
-                    self.acceleration_cible,  # accélération
-                    True,
-                )  # Mettre asychone pour ne pas block l'utilisation du self.rtde_c
-            self.msleep(300)
-            while self._last_tcp_speed > 0.01:
-                self.msleep(100)
+            token = self.start_move(
+                self.rtde_c.moveL, point, self.vitesse_cible, self.acceleration_cible
+            )
+            if not self.wait_until_stopped(token):
+                return
         self.inertia_done.emit()
 
 
-class AeroMesure(QThread):
+class AeroMesure(RobotSequence):
     Mesure_aero_done = pyqtSignal()
 
-    def __init__(self, type, rtde_c, lock, parent=None):
-        super().__init__(parent)
-        self.rtde_c, self.lock, self.type = rtde_c, lock, type
-        self._last_tcp_speed = None
+    DWELL_MS = 3000  # fenêtre de mesure, robot immobile, à chaque angle
 
-    @pyqtSlot(object, object, object)
-    def on_tcp(self, pose, joints, speed):  # reçoit RTDEReceiveWorker.data_updated
-        self._last_tcp_speed = np.linalg.norm(speed[3:])
+    def __init__(self, type, rtde_c, lock, robot_state=None, parent=None):
+        super().__init__(rtde_c, lock, robot_state, parent)
+        self.type = type
 
-    def run(self):
+    def run_sequence(self):
+        if not self.wait_for_robot_data():
+            return
         axe = self.type - 1  # type 1, 2, 3 -> Rx, Ry, Rz
         for point in points_balayage(
             axe, config.AERO_START, config.AERO_STOP, config.AERO_STEP
         ):
             if self.isInterruptionRequested():
                 return
-            with self.lock:
-                self.rtde_c.moveL(
-                    point,
-                    math.radians(DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S),
-                    ACCELERATION,
-                    True,
-                )  # Mettre asychone pour ne pas block l'utilisation du self.rtde_c
-            self.msleep(300)
-            while self._last_tcp_speed > 0:
-                self.msleep(100)
-                if self.isInterruptionRequested():
-                    return
-            if self.isInterruptionRequested():
+            token = self.start_move(
+                self.rtde_c.moveL,
+                point,
+                math.radians(DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S),
+                ACCELERATION,
+            )
+            if not self.wait_until_stopped(token):
                 return
-            self.msleep(3000)
+            if not self.interruptible_sleep(self.DWELL_MS):
+                return
         self.Mesure_aero_done.emit()
 
 
-class LoadcellTare(QThread):
+class LoadcellTare(RobotSequence):
     Calibration_Data = pyqtSignal(object, object, object, object)
 
-    def __init__(self, rtde_c, lock, parent=None):
-        super().__init__(parent)
-        self.rtde_c, self.lock = rtde_c, lock
+    SETTLE_MS = 300  # vibrations résiduelles après l'arrêt, avant de lire la loadcell
+
+    def __init__(self, rtde_c, lock, robot_state=None, loadcell_reading=None, parent=None):
+        super().__init__(rtde_c, lock, robot_state, parent)
+        # () -> tuple | None : dernière lecture brute de la loadcell
+        self.loadcell_reading = loadcell_reading
         self.Calibration_Done = []
         self.LoadCell_Data = []
         self.TCP_horientation = []
-        self._last_reading = None
-        self._last_tcp = None
-        self._last_tcp_speed = None
         self.second_pass = False
 
-    @pyqtSlot(tuple)
-    def on_reading(self, data):  # reçoit LoadcellWorker.reading_updated(tuple)
-        self._last_reading = data
-
-    @pyqtSlot(object, object, object)
-    def on_tcp(self, pose, joints, speed):  # reçoit RTDEReceiveWorker.data_updated
-        self._last_tcp = pose
-        self._last_tcp_speed = np.linalg.norm(speed[0:3])
-
-    def run(self):
+    def run_sequence(self):
+        if not self.wait_for_robot_data():
+            return
         if self.second_pass:
             self._run_with_object()
         else:
             self._run_empty()
 
-    def _run_empty(self):
+    def _measure_poses(self):
+        """Parcourt Calibration_point ; une lecture (brute) et une orientation par pose.
+
+        Retourne False si la séquence a été interrompue.
+        """
         self.LoadCell_Data = []
         self.TCP_horientation = []
         for point in Calibration_point:
             if self.isInterruptionRequested():
-                return
+                return False
             with self.lock:
                 joint_pose = self.rtde_c.getInverseKinematics(point)
-            with self.lock:
-                self.rtde_c.moveJ(
-                    joint_pose,
-                    math.radians(DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S),
-                    ACCELERATION,
-                    True,
-                )  # Mettre asychone pour ne pas block l'utilisation du self.rtde_c
-            self.msleep(500)
-            while self._last_tcp_speed > 0:
-                if self.isInterruptionRequested():
-                    return
-                self.msleep(1000)
-            self.msleep(300)
-            self.LoadCell_Data.append(self._last_reading)
-            self.TCP_horientation.append(self._last_tcp[3:])
+            token = self.start_move(
+                self.rtde_c.moveJ,
+                joint_pose,
+                math.radians(DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S),
+                ACCELERATION,
+            )
+            if not self.wait_until_stopped(token):
+                return False
+            if not self.interruptible_sleep(self.SETTLE_MS):
+                return False
+            reading = self.loadcell_reading()
+            if reading is None:
+                raise SequenceError("Aucune lecture de la loadcell : calibration arrêtée.")
+            self.LoadCell_Data.append(reading)
+            self.TCP_horientation.append(self.fresh_state().pose[3:])
+        return True
 
+    def _run_empty(self):
+        if not self._measure_poses():
+            return
         config.R_LC_TO_TCP = self.calc_R_LC_TO_TCP(
             self.LoadCell_Data, self.TCP_horientation
         )
@@ -157,38 +267,23 @@ class LoadcellTare(QThread):
         self.Calibration_Data.emit(self.b_f, self.w, self.b_t, self.r)
 
     def _run_with_object(self):
-        self.LoadCell_Data = []
-        self.TCP_horientation = []
-        for point in Calibration_point:
-            if self.isInterruptionRequested():
-                return
-            with self.lock:
-                joint_pose = self.rtde_c.getInverseKinematics(point)
-            with self.lock:
-                self.rtde_c.moveJ(
-                    joint_pose,
-                    math.radians(DEFAULT_CALIBRATION_JOINT_SPEED_DEG_S),
-                    ACCELERATION,
-                    True,
-                )  # Mettre asychone pour ne pas block l'utilisation du self.rtde_c
-            self.msleep(500)
-            while self._last_tcp_speed > 0:
-                if self.isInterruptionRequested():
-                    return
-                self.msleep(1000)
-            self.msleep(300)
-            self.LoadCell_Data.append(self.Data_transformation())
-            self.TCP_horientation.append(self._last_tcp[3:])
+        if not self._measure_poses():
+            return
+        # Retire la contribution de la passe à vide de chaque lecture
+        self.LoadCell_Data = [
+            self.Data_transformation(reading, rotvec)
+            for reading, rotvec in zip(self.LoadCell_Data, self.TCP_horientation)
+        ]
         self.b_f, self.w, self.b_t, self.r = estimer_biais_et_gravite(
             self.LoadCell_Data, self.TCP_horientation
         )
         self.Calibration_Data.emit(self.b_f, self.w, self.b_t, self.r)
 
-    def Data_transformation(self):
-        R_bt = R.from_rotvec(self._last_tcp[3:6]).as_matrix()
+    def Data_transformation(self, reading, rotvec):
+        R_bt = R.from_rotvec(rotvec).as_matrix()
         g = config.R_LC_TO_TCP.T @ R_bt.T @ self.w
-        F = np.array(self._last_reading[:3]) - self.b_f - g
-        M = np.array(self._last_reading[3:6]) - self.b_t - np.cross(self.r, g)
+        F = np.array(reading[:3]) - self.b_f - g
+        M = np.array(reading[3:6]) - self.b_t - np.cross(self.r, g)
         return np.concatenate([F, M])  # dans le repère loadcell
 
     def calc_R_LC_TO_TCP(self, lectures, rotvecs):

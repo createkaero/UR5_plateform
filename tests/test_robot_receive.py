@@ -7,7 +7,6 @@ ur_rtde, si bien qu'une boucle sans cadence republierait le même paquet en
 continu.
 """
 
-from PyQt6.QtCore import QObject
 from ur5_plateform import robot_workers
 import math
 import pytest
@@ -23,6 +22,7 @@ class ScriptedReceive:
         self._timestamps = list(timestamps)
         self._i = 0
         self.current = None
+        self.pose_reads = []  # horodatage de chaque paquet lu
 
     def isConnected(self):
         return self._i < len(self._timestamps)
@@ -33,6 +33,7 @@ class ScriptedReceive:
         return self.current
 
     def getActualTCPPose(self):
+        self.pose_reads.append(self.current)
         return [self.current, 0, 0, 0, 0, 0]
 
     def getActualQ(self):
@@ -45,6 +46,9 @@ class ScriptedReceive:
 class RealTimeReceive:
     """Paquets à 500 Hz en temps réel, comme un UR5e."""
 
+    def __init__(self):
+        self.pose_reads = 0
+
     def isConnected(self):
         return True
 
@@ -52,6 +56,7 @@ class RealTimeReceive:
         return math.floor(time.perf_counter() * ROBOT_RATE_HZ) / ROBOT_RATE_HZ
 
     def getActualTCPPose(self):
+        self.pose_reads += 1
         return [0.0] * 6
 
     def getActualQ(self):
@@ -70,25 +75,22 @@ def _patch_interface(monkeypatch, fake):
 
 
 def _collect(worker):
-    got = {"data": [], "lost": [], "failed": []}
-    worker.data_updated.connect(lambda p, q, s: got["data"].append(p[0]))
+    got = {"lost": [], "failed": []}
     worker.connection_lost.connect(got["lost"].append)
     worker.connection_failed.connect(got["failed"].append)
     return got
 
 
-def test_publishes_once_per_new_robot_packet(qapp, monkeypatch):
+def test_reads_and_publishes_once_per_new_robot_packet(qapp, monkeypatch):
     sleeps = []
     monkeypatch.setattr(robot_workers.time, "sleep", sleeps.append)
-    _patch_interface(
-        monkeypatch, ScriptedReceive([0.000, 0.000, 0.000, 0.002, 0.002, 0.004])
-    )
+    fake = ScriptedReceive([0.000, 0.000, 0.000, 0.002, 0.002, 0.004])
+    _patch_interface(monkeypatch, fake)
     worker = robot_workers.RTDEReceiveWorker("ip")
-    got = _collect(worker)
 
     worker.run()  # synchrone : se termine quand le faux se déconnecte
 
-    assert got["data"] == [0.000, 0.002, 0.004]
+    assert fake.pose_reads == [0.000, 0.002, 0.004]
     assert len(sleeps) == 3  # attend (sans bloquer le GIL) entre deux paquets
     assert all(0 < s <= 0.002 for s in sleeps)
 
@@ -105,15 +107,22 @@ def test_latest_holds_the_last_packet(qapp, monkeypatch):
     assert isinstance(worker.latest.joints, tuple)
 
 
+def test_no_per_packet_signal(qapp):
+    """Les autres threads lisent `latest` ; aucun signal par paquet vers le GUI."""
+    worker = robot_workers.RTDEReceiveWorker("ip")
+    assert not hasattr(worker, "data_updated")
+
+
 def test_connection_loss_detected_while_no_new_packet(qapp, monkeypatch):
     monkeypatch.setattr(robot_workers.time, "sleep", lambda s: None)
-    _patch_interface(monkeypatch, ScriptedReceive([0.000] * 50))
+    fake = ScriptedReceive([0.000] * 50)
+    _patch_interface(monkeypatch, fake)
     worker = robot_workers.RTDEReceiveWorker("ip")
     got = _collect(worker)
 
     worker.run()
 
-    assert got["data"] == [0.000]
+    assert fake.pose_reads == [0.000]
     assert len(got["lost"]) == 1
     assert not worker.running
 
@@ -129,31 +138,19 @@ def test_constructor_failure_reports_connection_failed(qapp, monkeypatch):
     worker.run()
 
     assert got["failed"] == ["refused"]
-    assert got["data"] == []
+    assert worker.latest is None
 
 
-class _GuiCounter(QObject):
-    """Récepteur vivant sur le thread GUI, comme MainWindow."""
+def test_real_time_read_rate_is_bounded_by_robot_rate(qapp, monkeypatch):
+    """Vrai thread pendant 1 s : l'état n'est lu qu'au rythme des paquets robot.
 
-    def __init__(self):
-        super().__init__()
-        self.count = 0
-
-    def on_data(self, pose, joints, speed):
-        self.count += 1
-
-
-def test_gui_thread_load_is_bounded_by_robot_rate(qapp, monkeypatch):
-    """Charge réelle : thread de réception + boucle d'événements Qt pendant 1 s.
-
-    Sans cadence, la boucle publiait autant qu'elle pouvait (bien plus que les
-    500 paquets/s du robot) et chaque publication devenait un événement à
-    traiter sur le thread GUI.
+    Sans cadence, la boucle relisait le même paquet autant qu'elle pouvait
+    (environ 89 000 fois par seconde, chacune devenant un événement sur le
+    thread GUI avant que les autres threads lisent `latest`).
     """
-    _patch_interface(monkeypatch, RealTimeReceive())
-    counter = _GuiCounter()
+    fake = RealTimeReceive()
+    _patch_interface(monkeypatch, fake)
     worker = robot_workers.RTDEReceiveWorker("ip")
-    worker.data_updated.connect(counter.on_data)
 
     duration_s = 1.0
     worker.start()
@@ -163,9 +160,9 @@ def test_gui_thread_load_is_bounded_by_robot_rate(qapp, monkeypatch):
             qapp.processEvents()
     finally:
         worker.stop()
-    qapp.processEvents()
 
-    per_second = counter.count / duration_s
-    print(f"\nGUI-thread data_updated callbacks: {per_second:.0f}/s")
+    per_second = fake.pose_reads / duration_s
+    print(f"\nrobot state reads: {per_second:.0f}/s")
     assert per_second <= 1.2 * ROBOT_RATE_HZ
     assert per_second >= 0.3 * ROBOT_RATE_HZ  # les données arrivent toujours
+    assert worker.latest is not None

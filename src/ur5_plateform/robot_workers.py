@@ -64,11 +64,11 @@ class RTDEReceiveWorker(QThread):
     threads (GUI, loadcell).
 
     Publication : `latest` (RobotState immuable, None avant le premier
-    paquet), lu à la demande par les autres threads. Le signal data_updated
-    n'alimente plus que les séquences, jusqu'à ce qu'elles lisent `latest`.
+    paquet), lu à la demande par les autres threads (affichage, loadcell,
+    séquences). Aucun signal par paquet : seuls les événements rares
+    (connexion perdue ou refusée) passent par des signaux.
     """
 
-    data_updated = pyqtSignal(object, object, object)
     connection_failed = pyqtSignal(str)
     connection_lost = pyqtSignal(str)
     # connected_ok = pyqtSignal(object)
@@ -107,7 +107,6 @@ class RTDEReceiveWorker(QThread):
                 joints = self.rtde_r.getActualQ()
                 speed = self.rtde_r.getActualTCPSpeed()
                 self.latest = RobotState.now(pose, joints, speed)
-                self.data_updated.emit(pose, joints, speed)
 
             except Exception as e:
                 print("CONNEXION PERDUE .....................")

@@ -29,7 +29,7 @@ PAYLOAD = (
 
 
 class FakeCalibThread(QObject):
-    finished = pyqtSignal()
+    failed = pyqtSignal(str)
 
     def __init__(self):
         super().__init__()
@@ -44,12 +44,6 @@ class FakeCalibThread(QObject):
 
     def isRunning(self):
         return False
-
-    def on_tcp(self, pose, joints, speed):
-        pass
-
-    def on_reading(self, data):
-        pass
 
 
 @pytest.fixture
