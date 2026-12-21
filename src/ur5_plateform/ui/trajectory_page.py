@@ -243,6 +243,7 @@ class SuiviTrajectoire(QWidget):
                 "Erreur de lecture",
                 f"le point à la ligne {self.index + 1} ne contient pas 6 valeurs.",
             )
+            return  # pose incomplète : rien n'est envoyé au robot
 
         # Colorer la ligne actuelle en orange
         self.colorer_ligne(self.index, "#FFE100F6")

@@ -87,3 +87,14 @@ def test_loading_a_file_restarts_at_its_first_point(
 
 def test_progress_is_per_page() -> None:
     assert "index" not in vars(SuiviTrajectoire)  # pas d'état partagé entre instances
+
+
+def test_malformed_point_is_not_sent(page, shown) -> None:
+    """Garde-fou : le chargement et l'ajout ne produisent que des points à 6 valeurs."""
+    page.points_charges = [[0.1, 0.2, 0.3]]
+    moves = emitted(page)
+
+    page.lancer_robot()
+
+    assert moves == []
+    assert shown == ["Erreur de lecture"]
