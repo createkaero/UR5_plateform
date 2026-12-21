@@ -437,12 +437,12 @@ def test_move_that_never_ends_times_out(qapp, sweep):
     assert harness.finished_at_ms <= (seq.MOVE_TIMEOUT_S + 1) * 1000
 
 
-def test_calibration_fails_without_loadcell_reading(qapp):
+def test_calibration_fails_without_loadcell_data(qapp):
     robot = FakeRobot()
     seq = LoadcellTare(robot, robot.lock)
     results = collect(seq.Calibration_Data)
     harness = SequenceHarness(seq, robot)
-    seq.loadcell_reading = lambda: None
+    seq.wrench_state = lambda: None
 
     harness.run()
 
@@ -486,3 +486,72 @@ def test_next_move_waits_until_robot_is_steady(qapp, sweep, name):
 
     assert all(c.robot_was_steady for c in robot.commands)
     assert len(done) == 1
+
+
+# --- Calibration : moyenne de 1000 échantillons par pose ---
+
+
+def test_calibration_averages_noisy_samples(qapp, rng):
+    """Bruit de 0.5 N par échantillon : une lecture unique donnerait ~0.5 N
+    d'erreur, la moyenne de 1000 échantillons ~0.02 N."""
+    robot = FakeRobot()
+    R_true = random_rotation(rng, max_angle=0.3)
+    robot.wrench_model = model(R_true, EMPTY)
+    robot.reading_noise = 0.5
+    seq = LoadcellTare(robot, robot.lock)
+    results = collect(seq.Calibration_Data)
+
+    SequenceHarness(seq, robot).run()
+
+    (result,) = results[0]
+    assert_allclose(result.model.w, EMPTY["w"], atol=0.1)
+    assert_allclose(result.model.b_f, EMPTY["b_f"], atol=0.1)
+
+
+def test_calibration_waits_one_second_of_samples_at_each_pose(qapp):
+    robot = FakeRobot(move_ms=2000)
+    seq = LoadcellTare(robot, robot.lock)
+
+    SequenceHarness(seq, robot).run()
+
+    starts = [c.t_ms for c in robot.commands]
+    gaps = np.diff(starts)
+    assert all(gap >= 2000 + seq.SETTLE_MS + 1000 for gap in gaps)
+    assert all(gap <= 2000 + seq.SETTLE_MS + 1000 + 3 * seq.POLL_MS + 100 for gap in gaps)
+
+
+def resting_at_third_pose(robot, ms_after_stop):
+    return (
+        len(robot.commands) == 3
+        and not robot.moving
+        and len(robot.motion_ends) == 3
+        and robot.t_ms - robot.motion_ends[-1] >= ms_after_stop
+    )
+
+
+def test_calibration_loadcell_lost_while_averaging_fails(qapp):
+    robot = FakeRobot()
+    seq = LoadcellTare(robot, robot.lock)
+    results = collect(seq.Calibration_Data)
+    harness = SequenceHarness(seq, robot, max_sim_ms=120_000)
+
+    def on_tick(h):
+        if h.data_stops_ms is None and resting_at_third_pose(robot, seq.SETTLE_MS + 500):
+            h.data_stops_ms = robot.t_ms
+
+    harness.on_tick = on_tick
+    harness.run()
+
+    assert len(robot.commands) == 3
+    assert results == []
+    assert len(harness.failures) == 1
+    assert harness.finished_at_ms - harness.data_stops_ms <= 500 + 3 * seq.POLL_MS
+
+
+def test_calibration_interrupt_while_averaging_stops_quickly(qapp):
+    robot, harness = run_with_interrupt(
+        SEQUENCES["calibration"], lambda r: resting_at_third_pose(r, 300 + 400)
+    )
+
+    assert len(robot.commands) == 3
+    assert harness.interruption_latency_ms <= 2 * LoadcellTare.POLL_MS

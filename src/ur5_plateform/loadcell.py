@@ -8,6 +8,7 @@ from .config import CUTOFF_HZ
 from .config import FS_LOADCELL
 from .config import LOADCELL_RECV_BYTES
 from .config import LOADCELL_SAMPLE_RATE_HZ
+from .loadcell_processing import RunningMean
 from .loadcell_processing import WrenchState
 from .loadcell_processing import process
 from .robot_state import IDLE_STATE
@@ -56,6 +57,7 @@ class LoadcellWorker(QThread):
         self.compensation = compensation or CompensationConfig()
         self.latest = None  # WrenchState, None avant le premier échantillon
         self._n = 0
+        self._raw_mean = RunningMean()  # pour la calibration
         # Enregistrement : le fichier n'est écrit et fermé que sur ce thread.
         # Le thread GUI dépose ses demandes ; elles sont appliquées entre deux
         # lectures du socket, et à la sortie de run().
@@ -148,7 +150,8 @@ class LoadcellWorker(QThread):
                 round(t * 1_000_000_000), received_ns, wrench, robot.pose, robot.speed
             )
         self._n += 1
-        self.latest = WrenchState(t, frame.seq, self._n, frame.values, wrench)
+        raw_mean = self._raw_mean.add(frame.values)
+        self.latest = WrenchState(t, frame.seq, self._n, frame.values, wrench, raw_mean)
 
     def stop_polling(self):
         self._running = False

@@ -270,7 +270,11 @@ class MainWindow(QMainWindow):
         self.loadcell_worker.start()
 
     def _latest_wrench_state(self):
-        """Dernier WrenchState publié par le thread loadcell, None sans données."""
+        """Dernier WrenchState publié par le thread loadcell, None sans données.
+
+        Aussi la source wrench_state de la calibration, appelée depuis son
+        thread : simples lectures d'attributs.
+        """
         worker = self.loadcell_worker
         return worker.latest if worker is not None else None
 
@@ -340,13 +344,6 @@ class MainWindow(QMainWindow):
         worker = self.receive_worker
         return worker.latest if worker is not None else None
 
-    def _latest_loadcell_reading(self):
-        """Source loadcell_reading de la calibration : dernière lecture brute.
-
-        Appelée depuis le thread de la séquence : simples lectures d'attributs.
-        """
-        state = self._latest_wrench_state()
-        return state.raw if state is not None else None
 
     def _start_sequence(self, seq, *, loadcell=False):
         """Vérifie les préconditions puis démarre la séquence (False si refusée).
@@ -390,7 +387,7 @@ class MainWindow(QMainWindow):
             self.rtde_c,
             self.rtde_lock,
             robot_state=self._latest_robot_state,
-            loadcell_reading=self._latest_loadcell_reading,
+            wrench_state=self._latest_wrench_state,
             parent=self,
         )
         self.calib.Calibration_Data.connect(self._on_calibration_data)

@@ -65,12 +65,12 @@ def test_robot_state_source_reads_the_current_worker(win):
     assert win._latest_robot_state() is None
 
 
-def test_loadcell_source_is_the_last_raw_reading(win):
-    assert win._latest_loadcell_reading() is None
+def test_loadcell_source_reads_the_current_worker(win):
+    assert win._latest_wrench_state() is None
     win.loadcell_worker.publish((1.0, 2.0, 3.0, 0.1, 0.2, 0.3), wrench=(0.0,) * 6)
-    assert win._latest_loadcell_reading() == (1.0, 2.0, 3.0, 0.1, 0.2, 0.3)  # brute
+    assert win._latest_wrench_state() is win.loadcell_worker.latest
     win.loadcell_worker = None
-    assert win._latest_loadcell_reading() is None
+    assert win._latest_wrench_state() is None
 
 
 def test_sequences_built_by_window_use_its_sources(win, monkeypatch):
@@ -85,7 +85,7 @@ def test_sequences_built_by_window_use_its_sources(win, monkeypatch):
 
     for seq in (win.calib, win.inertia, win.aero):
         assert seq.robot_state == win._latest_robot_state
-    assert win.calib.loadcell_reading == win._latest_loadcell_reading
+    assert win.calib.wrench_state == win._latest_wrench_state
 
 
 @pytest.mark.parametrize(

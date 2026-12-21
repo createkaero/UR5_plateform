@@ -1,6 +1,6 @@
 # Design: threading and data flow refactor
 
-**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–6 done) · **Date:** 2026-12-21
+**Status:** design agreed, all questions decided (2.10); implementation in progress (merges 1–7 done) · **Date:** 2026-12-21
 
 ## Summary
 
@@ -319,6 +319,11 @@ flowchart LR
      rather than wall time.
   4. Use `wrench_state().raw_mean` where the code used `_last_reading`.
 
+  If `n` stops increasing for 0.5 s (`LOADCELL_STALE_S`) the calibration fails
+  with a message; an interruption is seen within one 50 ms poll. The test
+  harness publishes the loadcell at 1 kHz (10 samples per 10 ms tick, optional
+  per-sample noise) with its own sliding mean, independent of `RunningMean`.
+
   This adds about 1.3 s per pose and pass. A 1 s mean has a noise bandwidth of
   0.5 Hz, against about 7.9 Hz for the 5 Hz first-order display filter (and
   the full sensor bandwidth for a single packet), and its window is exact.
@@ -432,8 +437,7 @@ stays: no data for 2 s ends the connection with `connection_failed`.
 - `WrenchState` fields: `t` device time (2.4), `seq` PackageNo, `n` samples
   received since connect, `raw` the decoded frame, `raw_mean` the mean of the
   last 1000 raw samples (`None` until 1000 have arrived), `wrench` the
-  processed value shown and recorded. (`raw_mean` and the running mean below
-  arrive with merge 7, which is the only user.)
+  processed value shown and recorded.
 - The running mean is a fixed `(1000, 6)` numpy ring buffer plus a running sum,
   fully re-summed every 1000 samples so rounding errors cannot accumulate. It
   lives on the loadcell thread only; readers get the value through the

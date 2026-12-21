@@ -6,7 +6,7 @@ nouvel état, comme le thread de réception RTDE. Tout s'exécute dans le
 thread du test (on appelle run() directement), donc c'est déterministe.
 
 Seul SequenceHarness._publish dépend de la façon dont les séquences
-reçoivent les données (sources robot_state / loadcell_reading). Les tests
+reçoivent les données (sources robot_state / wrench_state). Les tests
 n'inspectent que ce qui est observable : commandes envoyées au robot,
 signaux émis, données collectées.
 """
@@ -16,6 +16,8 @@ from ur5_plateform.loadcell_processing import WrenchState
 from ur5_plateform.robot_state import RobotState
 import numpy as np
 import threading
+
+LOADCELL_MEAN_WINDOW = 1000  # échantillons moyennés par la calibration (1 s)
 
 IK_OFFSET = 100.0  # joints simulés = pose + IK_OFFSET (IK inversible et reconnaissable)
 MOVING_SPEED = [0.05, 0.04, 0.03, 0.2, 0.15, 0.1]  # vitesse TCP pendant un mouvement
@@ -73,6 +75,7 @@ class FakeRobot:
         self.motion_ends = []  # instants de fin de chaque mouvement
         self.rest_speed_noise = 0.0  # bruit de vitesse au repos (rad/s, m/s)
         self.wrench_model = lambda pose: np.zeros(6)  # lecture loadcell au repos
+        self.reading_noise = 0.0  # écart-type du bruit de chaque échantillon loadcell
         self.on_command = None  # rappel(Command) pour injecter des événements
         # Délai entre l'envoi d'un mouvement asynchrone et son démarrage réel
         # (le statut asynchrone ne change qu'au démarrage)
@@ -161,11 +164,15 @@ class FakeRobot:
     def settling(self):
         return bool(self.motion_ends) and self.t_ms - self.motion_ends[-1] < SETTLE_MS
 
-    def reading(self):
+    def readings(self, count):
+        """`count` échantillons loadcell (count, 6) à l'instant courant."""
         r = np.asarray(self.wrench_model(self.pose), float)
         if self.moving or self.settling:
             r = r + MOTION_DISTURBANCE
-        return tuple(float(v) for v in r)
+        samples = np.tile(r, (count, 1))
+        if self.reading_noise:
+            samples += self._rng.normal(0, self.reading_noise, samples.shape)
+        return samples
 
 
 class SequenceHarness:
@@ -193,13 +200,16 @@ class SequenceHarness:
         self.sleeps = []
         self.failures = []  # messages du signal failed
         self.latest_state = None  # dernier RobotState publié
-        self.latest_reading = None  # dernière lecture loadcell publiée
+        self.latest_wrench = None  # dernier WrenchState publié
+        # Moyenne glissante, calculée ici indépendamment de RunningMean
+        self._window = np.zeros((LOADCELL_MEAN_WINDOW, 6))
+        self._n = 0
         sequence.msleep = self._sleep
         sequence.isInterruptionRequested = lambda: self.interrupt
         sequence.clock = lambda: self.robot.t_ms / 1000.0
         sequence.robot_state = lambda: self.latest_state
-        if hasattr(sequence, "loadcell_reading"):
-            sequence.loadcell_reading = lambda: self.latest_reading
+        if hasattr(sequence, "wrench_state"):
+            sequence.wrench_state = lambda: self.latest_wrench
         sequence.failed.connect(self.failures.append)
 
     TICK_MS = 10
@@ -226,7 +236,20 @@ class SequenceHarness:
         if self.data_stops_ms is not None and r.t_ms >= self.data_stops_ms:
             return
         self.latest_state = RobotState(r.t_ms / 1000.0, tuple(r.pose), tuple(r.joints()), tuple(r.tcp_speed()))
-        self.latest_reading = r.reading()
+        if hasattr(self.seq, "wrench_state"):
+            self._publish_loadcell()
+
+    def _publish_loadcell(self):
+        """Loadcell à 1 kHz : TICK_MS échantillons par pas."""
+        r = self.robot
+        new = r.readings(self.TICK_MS)
+        self._window = np.roll(self._window, -len(new), axis=0)
+        self._window[-len(new) :] = new
+        self._n += len(new)
+        raw = tuple(float(v) for v in new[-1])
+        full = self._n >= LOADCELL_MEAN_WINDOW
+        raw_mean = tuple(float(v) for v in self._window.mean(axis=0)) if full else None
+        self.latest_wrench = WrenchState(r.t_ms / 1000.0, self._n % 65536, self._n, raw, raw, raw_mean)
 
     def _sleep(self, ms):
         # Une séquence ne doit jamais attendre en gardant le verrou RTDE

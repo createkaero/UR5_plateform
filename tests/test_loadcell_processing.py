@@ -11,6 +11,7 @@ from ur5_plateform.compensation import GravityModel
 from ur5_plateform.loadcell_processing import CSV_HEADER
 from ur5_plateform.loadcell_processing import CsvRecorder
 from ur5_plateform.loadcell_processing import FirstOrderLowPass
+from ur5_plateform.loadcell_processing import RunningMean
 from ur5_plateform.loadcell_processing import TrailHistory
 from ur5_plateform.loadcell_processing import compensate
 from ur5_plateform.loadcell_processing import process
@@ -283,6 +284,49 @@ def test_config_is_immutable_and_defaults_are_not_shared():
     a.R_lc_to_tcp[0, 0] = 5.0
     assert b.R_lc_to_tcp[0, 0] != 5.0
     assert config.DEFAULT_R_LC_TO_TCP[0, 0] != 5.0
+
+# --- RunningMean (moyenne de calibration) ---
+
+
+def test_running_mean_none_until_window_full():
+    m = RunningMean(window=4, n_channels=2)
+    assert [m.add((i, -i)) for i in range(3)] == [None, None, None]
+    assert m.add((3, -3)) == (1.5, -1.5)
+
+
+def test_running_mean_slides_over_last_window(rng):
+    m = RunningMean(window=50)
+    data = rng.normal(size=(237, 6))
+
+    out = [m.add(row) for row in data]
+
+    for k in (49, 50, 99, 150, 236):
+        assert_allclose(out[k], data[k - 49 : k + 1].mean(axis=0), rtol=1e-12, atol=1e-12)
+    assert all(type(v) is float for v in out[-1])
+
+
+def test_running_mean_does_not_drift():
+    """Somme recalculée à chaque tour : pas d'accumulation d'arrondis."""
+    m = RunningMean(window=1000, n_channels=1)
+    for i in range(200_000):
+        mean = m.add((1e6 if i % 2 else 1e-6,))
+    assert mean[0] == pytest.approx((1e6 + 1e-6) / 2, rel=1e-15)
+
+
+def test_worker_publishes_raw_mean():
+    from ur5_plateform.loadcell import LoadcellWorker
+
+    # Décalages manuels : la lecture traitée diffère de la brute
+    offsets = CalibrationSettings(offsets=np.full(6, 100.0))
+    worker = LoadcellWorker("host", 0, compensation=CompensationConfig(settings=offsets))
+    for seq in range(1, RunningMean.WINDOW + 1):
+        worker._handle_sample(seq / 1000, Frame(seq, (float(seq),) * 6), 0)
+        if seq == RunningMean.WINDOW - 1:
+            assert worker.latest.raw_mean is None
+
+    assert worker.latest.raw_mean == pytest.approx(((RunningMean.WINDOW + 1) / 2,) * 6)  # brute
+    assert worker.latest.wrench[0] == RunningMean.WINDOW + 100.0
+
 
 # --- CsvRecorder ---
 

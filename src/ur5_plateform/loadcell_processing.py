@@ -9,6 +9,7 @@ from .compensation import rotation_tcp_to_base
 from dataclasses import dataclass
 import csv
 import math
+import numpy as np
 
 WRENCH_CHANNELS = ("Fx", "Fy", "Fz", "Mx", "My", "Mz")
 
@@ -64,6 +65,40 @@ class WrenchState:
     n: int  # échantillons reçus depuis la connexion
     raw: tuple  # lecture brute, repère loadcell
     wrench: tuple  # lecture traitée, affichée et enregistrée
+    # Moyenne des RunningMean.WINDOW dernières lectures brutes (None avant)
+    raw_mean: tuple = None
+
+
+class RunningMean:
+    """Moyenne glissante des WINDOW derniers échantillons (6 canaux).
+
+    Tampon circulaire numpy et somme courante, entièrement recalculée à
+    chaque tour du tampon pour que les erreurs d'arrondi ne s'accumulent
+    pas. Utilisée par un seul thread (loadcell) : les autres lisent la
+    moyenne dans le WrenchState immuable.
+    """
+
+    WINDOW = 1000  # 1 s à 1 kHz
+
+    def __init__(self, window=WINDOW, n_channels=len(WRENCH_CHANNELS)):
+        self.window = window
+        self._buf = np.zeros((window, n_channels))
+        self._sum = np.zeros(n_channels)
+        self._count = 0
+
+    def add(self, values):
+        """Ajoute un échantillon ; retourne la moyenne (tuple) ou None si incomplet."""
+        i = self._count % self.window
+        if self._count >= self.window:
+            self._sum -= self._buf[i]
+        self._buf[i] = values
+        self._sum += self._buf[i]
+        self._count += 1
+        if self._count < self.window:
+            return None
+        if i == self.window - 1:
+            self._sum = self._buf.sum(axis=0)
+        return tuple(float(v) for v in self._sum / self.window)
 
 # --- ENREGISTREMENT CSV ---
 

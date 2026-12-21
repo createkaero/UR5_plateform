@@ -15,6 +15,7 @@ données robot ou un mouvement trop long arrêtent la séquence avec une erreur
 from PyQt6.QtCore import QThread
 from PyQt6.QtCore import pyqtSignal
 from .calibration import estimer_biais_et_gravite
+from .loadcell_processing import RunningMean
 from .compensation import CalibrationResult
 from .compensation import GravityModel
 from .config import ACCELERATION
@@ -209,11 +210,13 @@ class LoadcellTare(RobotSequence):
     Calibration_Data = pyqtSignal(object)  # CalibrationResult
 
     SETTLE_MS = 300  # vibrations résiduelles après l'arrêt, avant de lire la loadcell
+    MEAN_SAMPLES = RunningMean.WINDOW  # lectures moyennées par pose (1 s à 1 kHz)
+    LOADCELL_STALE_S = 0.5  # sans nouvel échantillon pendant ce délai : données perdues
 
-    def __init__(self, rtde_c, lock, robot_state=None, loadcell_reading=None, parent=None):
+    def __init__(self, rtde_c, lock, robot_state=None, wrench_state=None, parent=None):
         super().__init__(rtde_c, lock, robot_state, parent)
-        # () -> tuple | None : dernière lecture brute de la loadcell
-        self.loadcell_reading = loadcell_reading
+        # () -> WrenchState | None : dernier échantillon publié par le thread loadcell
+        self.wrench_state = wrench_state
         self.LoadCell_Data = []
         self.TCP_horientation = []
         self.second_pass = False
@@ -230,7 +233,7 @@ class LoadcellTare(RobotSequence):
             self._run_empty()
 
     def _measure_poses(self):
-        """Parcourt Calibration_point ; une lecture (brute) et une orientation par pose.
+        """Parcourt Calibration_point ; une lecture moyenne et une orientation par pose.
 
         Retourne False si la séquence a été interrompue.
         """
@@ -251,12 +254,33 @@ class LoadcellTare(RobotSequence):
                 return False
             if not self.interruptible_sleep(self.SETTLE_MS):
                 return False
-            reading = self.loadcell_reading()
+            reading = self._mean_reading_at_rest()
             if reading is None:
-                raise SequenceError("Aucune lecture de la loadcell : calibration arrêtée.")
+                return False
             self.LoadCell_Data.append(reading)
             self.TCP_horientation.append(self.fresh_state().pose[3:])
         return True
+
+    def _mean_reading_at_rest(self):
+        """Moyenne des MEAN_SAMPLES lectures brutes reçues à partir de maintenant.
+
+        Compté en échantillons, pas en temps : toute la fenêtre tombe dans la
+        période de repos. Retourne None si la séquence est interrompue.
+        """
+        start = self.wrench_state()
+        if start is None:
+            raise SequenceError("Aucune lecture de la loadcell : calibration arrêtée.")
+        last_n, last_change = start.n, self.clock()
+        while True:
+            state = self.wrench_state()
+            if state.n >= start.n + self.MEAN_SAMPLES and state.raw_mean is not None:
+                return state.raw_mean
+            if state.n != last_n:
+                last_n, last_change = state.n, self.clock()
+            elif self.clock() - last_change > self.LOADCELL_STALE_S:
+                raise SequenceError("Données de la loadcell perdues : calibration arrêtée.")
+            if not self.interruptible_sleep(self.POLL_MS):
+                return None
 
     def _run_empty(self):
         if not self._measure_poses():
