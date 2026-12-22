@@ -23,7 +23,6 @@ class CalibrationParametersDialog(QDialog):
     LABELS = ("Fx", "Fy", "Fz", "Mx", "My", "Mz")
     UNITS = ("N", "N", "N", "N·m", "N·m", "N·m")
 
-    _settings: CalibrationSettings
     _cog: np.ndarray | None  # (3,), repère loadcell
     _R: np.ndarray  # (3, 3), loadcell -> base
     offset_spins: list[QDoubleSpinBox]
@@ -46,7 +45,6 @@ class CalibrationParametersDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(380)
 
-        self._settings = settings
         self._cog = None if cog is None else np.asarray(cog, float)
         self._R = (
             np.eye(3) if R_base_from_lc is None else np.asarray(R_base_from_lc, float)

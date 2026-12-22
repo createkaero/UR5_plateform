@@ -33,7 +33,6 @@ class SuiviTrajectoire(QWidget):
     speed: float  # rad/s
     # Dernier état robot reçu ; None avant les premières données
     current_pose: list[float] | None
-    current_joints: list[float] | None
     points_charges: list[list[float]]  # chargés d'un CSV ou ajoutés
     index: int  # prochain point à atteindre dans points_charges
 
@@ -41,7 +40,6 @@ class SuiviTrajectoire(QWidget):
         # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
         super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
         self.current_pose = None
-        self.current_joints = None
         self.points_charges = []
         self.index = 0
         root = QVBoxLayout(self)
@@ -154,7 +152,6 @@ class SuiviTrajectoire(QWidget):
 
     def update_state(self, pose: Iterable[float], joints: Iterable[float]) -> None:
         self.current_pose = list(pose)
-        self.current_joints = list(joints)
 
     def ajouter_point(self) -> None:
 

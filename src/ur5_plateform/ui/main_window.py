@@ -82,7 +82,6 @@ class MainWindow(QMainWindow):
     recording: bool
     compensation: CompensationConfig
     calibration_a_vide_faite: bool
-    r_cg_tcp: np.ndarray  # (3,), repère TCP
     header: HeaderBar
     nav_buttons: dict[str, QPushButton]
     stack: QStackedWidget
@@ -132,7 +131,6 @@ class MainWindow(QMainWindow):
         # Immuable : remplacée en bloc (_update_compensation) et transmise au worker.
         self.compensation = CompensationConfig()
         self.calibration_a_vide_faite = False
-        self.r_cg_tcp = np.zeros(3)
 
         # --- LAYOUT ---
         central = QWidget()
@@ -380,7 +378,6 @@ class MainWindow(QMainWindow):
         self.loadcell_page.calibration_done(True)
         R_lc_to_tcp = self.compensation.R_lc_to_tcp
         centre_masse_objet = R_lc_to_tcp @ r_2
-        self.r_cg_tcp = R_lc_to_tcp @ r_2
         centre_masse_objet[2] += 0.037  # 37 mm en mètres
         centre_masse_objet = np.concatenate([centre_masse_objet, [0, 0, 0]])
         centre_masse_objet_mm = centre_masse_objet * 1000

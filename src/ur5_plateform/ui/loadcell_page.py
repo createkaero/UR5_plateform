@@ -48,7 +48,6 @@ class LoadcellPage(QWidget):
     # de MEAN_BLOCK échantillons (20 ms) ; 10 points par période à 5 Hz
     FILTERED_POINTS = 500
     MEAN_BLOCK = PLOT_WINDOW_S * LOADCELL_SAMPLE_RATE_HZ // FILTERED_POINTS
-    speed = 0.1
     FILTER_CUTOFF_HZ = 5.0
     FILTER_ENABLED_AT_START = True  # état initial de la case « Low-pass filter »
 

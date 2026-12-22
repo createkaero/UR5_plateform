@@ -84,7 +84,6 @@ def _enregistrer(fig: Figure, dossier: Path, prefixe: str, nom: str) -> Path:
 # de signe opposé au couple appliqué à l'objet.
 SIGNE_COUPLE = -1.0
 
-WINDOW_SIZE = 50  # affichage uniquement
 SAVGOL_WINDOW = 195  # impair ; ~0.25 s
 SAVGOL_POLY = 3
 

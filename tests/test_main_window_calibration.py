@@ -129,7 +129,6 @@ def test_second_pass_finishes_calibration(window) -> None:
     # TCP au centre de masse (repère TCP, +37 mm en z), ajouté et appliqué
     cog_tcp = R_CALIB @ r2
     expected_tcp = [*(cog_tcp + [0, 0, 0.037]), 0, 0, 0]
-    assert_allclose(win.r_cg_tcp, cog_tcp)
     assert [name for name, _ in win.tcp_list] == ["centre masse objet"]
     assert_allclose(win.tcp_list[0][1], expected_tcp)
     assert len(win.rtde_c.tcp_calls) == 1

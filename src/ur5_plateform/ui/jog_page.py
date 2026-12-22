@@ -45,7 +45,6 @@ class JogPage(QWidget):
     freehand_toggled = Signal(bool)
     tcp_selected = Signal(list)
     capture_requested = Signal()
-    request_ik = Signal(list)
     CHANNELS = ("X", "Y", "Z", "Rx", "Ry", "Rz")
 
     current_pose: list[float] | None
@@ -547,7 +546,6 @@ class JogPage(QWidget):
         self.action_requested.emit(
             ("IKmoveJ", pose, self.joint_speed_rad_s, ACCELERATION)
         )
-        # self.request_ik.emit(pose)
 
     def fill_from_pose(self, pose: Iterable[float]) -> None:
         for axis, value in zip(["X", "Y", "Z", "RX", "RY", "RZ"], pose):
