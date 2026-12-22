@@ -110,6 +110,29 @@ def test_ui_tick_shows_latest_state_on_visible_page(win, monkeypatch) -> None:
     assert traj.states == [(POSE, JOINTS)]
 
 
+def test_pages_get_no_pose_before_robot_data(win, monkeypatch) -> None:
+    """Avant le premier paquet, les pages gardent « pose inconnue » (pas des zéros)."""
+    from ur5_plateform.ui import main_window
+
+    shown: list[str] = []
+    monkeypatch.setattr(
+        main_window.QMessageBox,
+        "information",
+        lambda parent, title, text, *a, **k: shown.append(text),
+    )
+    win._go_to_page("Jog")
+    win._on_ui_tick()  # pas de worker
+    win.receive_worker = FakeReceiveWorker()
+    win._on_ui_tick()  # worker sans données
+    win._go_to_page("Trajectory")
+    win._on_ui_tick()
+
+    assert win.jog_page.current_pose is None
+    assert win.suivi_trajectoire.current_pose is None
+    win._on_capture_requested()
+    assert shown == ["Connecte-toi d'abord au robot."]
+
+
 def test_ui_tick_hands_all_new_samples_to_the_loadcell_page(win, monkeypatch) -> None:
     got = []
     monkeypatch.setattr(

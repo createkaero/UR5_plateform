@@ -98,3 +98,12 @@ def test_malformed_point_is_not_sent(page, shown) -> None:
 
     assert moves == []
     assert shown == ["Erreur de lecture"]
+
+
+def test_adding_a_point_needs_a_robot_pose(page, shown) -> None:
+    page.ajouter_point()  # aucun état robot reçu
+    page.update_state([0.5, 0.2, 0.3, 0.0, 3.14, 0.0], [0.0] * 6)
+    page.ajouter_point()
+
+    assert shown == ["Erreur"]
+    assert page.points_charges == [[0.5, 0.2, 0.3, 0.0, 3.14, 0.0]]

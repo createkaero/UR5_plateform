@@ -31,15 +31,17 @@ class SuiviTrajectoire(QWidget):
     rate_combo: QComboBox
     tableau_points: QTableWidget
     speed: float  # rad/s
-    # Posés au premier update_state, pas dans __init__
-    current_pose: list[float]
-    current_joints: list[float]
+    # Dernier état robot reçu ; None avant les premières données
+    current_pose: list[float] | None
+    current_joints: list[float] | None
     points_charges: list[list[float]]  # chargés d'un CSV ou ajoutés
     index: int  # prochain point à atteindre dans points_charges
 
     def __init__(self, parent: QWidget | None = None) -> None:
         # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
         super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
+        self.current_pose = None
+        self.current_joints = None
         self.points_charges = []
         self.index = 0
         root = QVBoxLayout(self)

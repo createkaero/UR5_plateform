@@ -289,11 +289,15 @@ class MainWindow(QMainWindow):
         return latest if latest is not None else IDLE_STATE
 
     def _on_ui_tick(self) -> None:
-        state = self._robot_state()
-        if self.stack.currentWidget() == self.jog_page:
-            self.jog_page.update_state(state.pose, state.joints)
-        if self.stack.currentWidget() == self.suivi_trajectoire:
-            self.suivi_trajectoire.update_state(state.pose, state.joints)
+        # Pas IDLE_STATE : avant le premier paquet, les pages gardent une pose
+        # inconnue (None) plutôt qu'une pose nulle qu'elles prendraient pour réelle.
+        worker = self.receive_worker
+        state = worker.latest if worker is not None else None
+        if state is not None:
+            if self.stack.currentWidget() == self.jog_page:
+                self.jog_page.update_state(state.pose, state.joints)
+            if self.stack.currentWidget() == self.suivi_trajectoire:
+                self.suivi_trajectoire.update_state(state.pose, state.joints)
         # Tous les échantillons reçus depuis le dernier tick (~40 à 1 kHz)
         self._ui_ticks += 1
         worker = self.loadcell_worker
