@@ -213,6 +213,7 @@ class PageAnalyse(QWidget):
         pret = bool(self.champ_fichier.text()) and libre
         self.bouton_inertie.setEnabled(pret)
         self.bouton_aero.setEnabled(pret)
+        self.bouton_loadcell.setEnabled(pret)
         self.bouton_parcourir.setEnabled(libre)
         self.bouton_confirmer.setEnabled(libre)  # pas de changement pendant un calcul
 
