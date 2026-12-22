@@ -618,10 +618,9 @@ stays: no data for 2 s ends the connection with `connection_failed`.
   User actions (freehand, TCP, IK) report "Robot occupé" instead;
   disconnecting on connection loss or on close waits up to 2 s. Jog commands
   capture `rtde_c` when they are built, since `ActionWorker` runs them later.
-- `_check_velocity_safety` (cut the jog velocity near a joint limit) is not
-  called anywhere: its call was already commented out before this work. Its
-  `ActionWorker` call is fixed (it lacked arguments), but rewiring it is a
-  behaviour change left to a separate decision.
+- `_check_velocity_safety` (cut the jog velocity near a joint limit) was not
+  called anywhere: its call was already commented out before this work. It has
+  since been deleted; the controller's own joint limits still apply.
 
 ### 2.9 Implementation plan
 

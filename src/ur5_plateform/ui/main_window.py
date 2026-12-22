@@ -5,7 +5,6 @@ from ..compensation import CalibrationResult
 from ..compensation import CalibrationSettings
 from ..compensation import CompensationConfig
 from ..config import DECCELERATION
-from ..config import JOINT_LIMITS_RAD
 from ..loadcell import LoadcellWorker
 from ..loadcell_processing import CsvRecorder
 from ..loadcell_processing import WrenchState
@@ -706,35 +705,6 @@ class MainWindow(QMainWindow):
             except Exception:  # noqa: BLE001 - voir ci-dessus
                 program_running = True
         return connected, program_running
-
-    # --- SÉCURITÉ JOINTS ---
-
-    def _check_velocity_safety(self, joints: Sequence[float]) -> None:
-        # N'est appelée nulle part : son appel était déjà commenté avant le
-        # refactor du threading. À rebrancher sur le timer d'affichage si on
-        # veut couper la vitesse près des butées articulaires.
-        if (
-            self.jog_page.control_mode != "velocity"
-            or self.jog_page._active_velocity is None
-        ):
-            return
-
-        for angle, (lo, hi) in zip(joints, JOINT_LIMITS_RAD):
-            span = hi - lo
-            ratio = (angle - lo) / span if span > 0 else 0.5
-            if ratio < 0.02 or ratio > 0.98:
-                self.jog_page._active_velocity = None
-                if self.rtde_c:
-                    rtde_c = self.rtde_c
-                    self.action_worker = ActionWorker(
-                        rtde_c.speedStop, rtde_c, self.rtde_lock
-                    )
-                    self.action_worker.start()
-
-                self.status_bar.showMessage(
-                    "Vitesse coupée automatiquement : limite de joint approchée"
-                )
-                break
 
     def _handle_connection_lost(self, reason: str = "") -> None:
         if self.connection_lost:  # évite les appels multiples (receive, health, action)
