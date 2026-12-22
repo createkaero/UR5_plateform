@@ -69,7 +69,7 @@ Interface Python (PyQt6) pour piloter un robot **UR5** et acquérir les forces e
 ### 1. Installer uv
 
 
-Il est également possible d'executer le programme sans uv. Pour se faire vous devrez télécharger tous le dossier ur5-plateforme et exécuter le fichier main.py. Installer les librairie nécessaire. **Important** La version de python compatible avec le code est 3.12, car le RTDE(Client python de communication avec le robot UR5) ne fonctionne que sur cette version. 
+Il est également possible d'executer le programme sans uv. Pour se faire vous devrez télécharger tous le dossier ur5-plateforme et exécuter le fichier main.py. Installer les librairie nécessaire. **Important** : le programme utilise Python 3.12, la version la plus récente prise en charge par `ur_rtde` (client Python de communication avec le robot UR5).
 
 **Windows (PowerShell)** :
 
@@ -582,7 +582,7 @@ cd UR5_plateform
 uv sync
 ```
 
-`uv sync` crée l'environnement `.venv` avec Python 3.12 (la seule version prise en charge par `ur_rtde`), les dépendances du programme et les outils de développement (groupe `dev` de `pyproject.toml`). Pour lancer le programme depuis les sources :
+`uv sync` crée l'environnement `.venv` avec Python 3.12 (la version la plus récente prise en charge par `ur_rtde`), les dépendances du programme et les outils de développement (groupe `dev` de `pyproject.toml`). Pour lancer le programme depuis les sources :
 
 ```bash
 uv run ur5-plateform
@@ -637,7 +637,7 @@ L'architecture est décrite dans [`docs/design/threading-refactor.md`](docs/desi
 - le thread de l'interface ne doit jamais bloquer : les échanges avec le robot, la loadcell et les fichiers se font dans d'autres threads ;
 - l'interface de commande RTDE n'est pas thread-safe : chaque appel se fait sous le verrou `rtde_lock`, sans jamais attendre en le gardant ;
 - les données à haute fréquence (robot, loadcell) ne passent pas par un signal Qt par échantillon : chaque thread publie son dernier état, que les autres lisent à leur rythme ;
-- l'affichage a été optimisé pour le PC du labo : mesurer de nouveau son coût sur ce PC après toute modification.
+- le graphe en direct coûte cher à redessiner : mesurer son coût avant et après toute modification de l'affichage.
 
 ---
 ## Auteur
