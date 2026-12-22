@@ -50,8 +50,9 @@ class LoadcellPage(QWidget):
     MEAN_BLOCK = PLOT_WINDOW_S * LOADCELL_SAMPLE_RATE_HZ // FILTERED_POINTS
     speed = 0.1
     FILTER_CUTOFF_HZ = 5.0
-    FILTER_ENABLED = True
+    FILTER_ENABLED_AT_START = True  # état initial de la case « Low-pass filter »
 
+    filter_enabled: bool  # suit la case à cocher
     display_filter: BatchLowPass
     history: SampleRing
     host_input: QLineEdit
@@ -77,6 +78,7 @@ class LoadcellPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         # Stubs PyQt6 6.12 : parent annoté typing.Self au lieu de QWidget | None
         super().__init__(parent)  # pyrefly: ignore[bad-argument-type]
+        self.filter_enabled = self.FILTER_ENABLED_AT_START
 
         # Passe-bas (affichage seulement), appliqué à chaque échantillon à la
         # vraie cadence du capteur
@@ -138,7 +140,7 @@ class LoadcellPage(QWidget):
         # --- GRAVITÉ + FILTRE ---
         options_layout = QHBoxLayout()
         self.filter_checkbox = QCheckBox("Low-pass filter")
-        self.filter_checkbox.setChecked(self.FILTER_ENABLED)
+        self.filter_checkbox.setChecked(self.filter_enabled)
         self.filter_checkbox.toggled.connect(self._on_filter_toggled)
         options_layout.addWidget(self.filter_checkbox)
         left.addLayout(options_layout)
@@ -263,7 +265,7 @@ class LoadcellPage(QWidget):
         self.showMaximized()
 
     def _on_filter_toggled(self, checked: bool) -> None:
-        self.FILTER_ENABLED = checked
+        self.filter_enabled = checked
         # Réinitialise l'état du filtre pour éviter un saut à la réactivation
         self.display_filter.reset()
         self._apply_curve_style()
@@ -277,7 +279,7 @@ class LoadcellPage(QWidget):
         en 2 px, le moteur raster de Qt y met 60 à 150 ms. Un trait de 2 px
         anticrénelé coûte ~55 ms même avec 500 points.
         """
-        filtered = self.FILTER_ENABLED
+        filtered = self.filter_enabled
         for channel, color in zip(self.CHANNELS, self.COLORS):
             curve = self.curves[channel]
             curve.opts["antialias"] = not filtered  # appliqué par setPen
@@ -354,7 +356,7 @@ class LoadcellPage(QWidget):
         ordre, qui laisse encore ~20 % à 25 Hz). L'axe x est le temps relatif
         au dernier échantillon, fixe de -PLOT_WINDOW_S à 0.
         """
-        if self.FILTER_ENABLED:
+        if self.filter_enabled:
             wrench = self.display_filter(wrench)
         self.history.extend(t, wrench)
         if not draw:
@@ -365,7 +367,7 @@ class LoadcellPage(QWidget):
             return
         times, values = self.history.view()
         latest = times[-1]
-        if self.FILTER_ENABLED:
+        if self.filter_enabled:
             times, values = block_mean(
                 times, values, self.MEAN_BLOCK, self.history.total - self.history.count
             )
