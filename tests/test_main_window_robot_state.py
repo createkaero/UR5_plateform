@@ -12,6 +12,7 @@ from fakes import FakeLoadcellWorker
 from fakes import FakeReceiveWorker
 from types import SimpleNamespace
 from typing import Any
+from ur5_plateform.config import ROBOT_STATE_STALE_S
 from ur5_plateform.qt_signal import Signal
 from ur5_plateform.robot_state import IDLE_STATE
 from ur5_plateform.robot_state import RobotState
@@ -20,6 +21,7 @@ import dataclasses
 import io
 import numpy as np
 import pytest
+import time
 
 POSE = (0.4, -0.2, 0.3, 0.1, 3.0, -0.2)
 JOINTS = (0.1, -1.2, 1.4, -1.8, -1.6, 0.2)
@@ -90,6 +92,36 @@ def test_idle_state_before_any_robot_data(win) -> None:
     assert win._robot_state() is IDLE_STATE  # pas de worker
     win.receive_worker = FakeReceiveWorker()
     assert win._robot_state() is IDLE_STATE  # worker sans données
+
+
+def test_stale_robot_data_reads_as_zeros(win) -> None:
+    """Connexion perdue : le dernier état reste publié mais vieillit ; la
+    loadcell doit recevoir des zéros, pas une pose figée qui paraîtrait valable."""
+    win.receive_worker = FakeReceiveWorker()
+    fresh = RobotState.now(POSE, JOINTS, SPEED)
+    win.receive_worker.latest = fresh
+    assert win._robot_state() is fresh
+
+    win.receive_worker.latest = dataclasses.replace(
+        fresh, timestamp=time.monotonic() - ROBOT_STATE_STALE_S - 0.1
+    )
+    assert win._robot_state() is IDLE_STATE
+
+
+def test_loadcell_page_warns_while_robot_data_is_missing(win) -> None:
+    page = win.loadcell_page
+    win.loadcell_worker = FakeLoadcellWorker()
+    assert page.robot_warning_label.isHidden()
+
+    win.loadcell_worker.publish([1.0] * 6)  # loadcell seule, pas de robot
+    win._on_ui_tick()
+    assert not page.robot_warning_label.isHidden()
+
+    win.receive_worker = FakeReceiveWorker()
+    win.receive_worker.latest = RobotState.now(POSE, JOINTS, SPEED)
+    win.loadcell_worker.publish([1.0] * 6)
+    win._on_ui_tick()
+    assert page.robot_warning_label.isHidden()
 
 
 def test_ui_tick_shows_latest_state_on_visible_page(win, monkeypatch) -> None:

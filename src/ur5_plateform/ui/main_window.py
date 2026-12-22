@@ -5,6 +5,7 @@ from ..compensation import CalibrationResult
 from ..compensation import CalibrationSettings
 from ..compensation import CompensationConfig
 from ..config import DECCELERATION
+from ..config import ROBOT_STATE_STALE_S
 from ..loadcell import LoadcellWorker
 from ..loadcell_processing import CsvRecorder
 from ..loadcell_processing import WrenchState
@@ -273,10 +274,18 @@ class MainWindow(QMainWindow):
         self._go_to_page("Jog")
 
     def _robot_state(self) -> RobotState:
-        """Dernier état publié par le thread de réception (zéros avant les données)."""
+        """Pose du robot pour la loadcell : le dernier état publié, ou des zéros.
+
+        Zéros (IDLE_STATE) avant les données et quand elles ne sont plus à
+        jour (connexion perdue) : une pose figée paraîtrait valable dans le
+        CSV, des zéros sans bruit se repèrent. Appelée depuis le thread
+        loadcell à chaque échantillon.
+        """
         worker = self.receive_worker
         latest = worker.latest if worker is not None else None
-        return latest if latest is not None else IDLE_STATE
+        if latest is None or latest.age_s() > ROBOT_STATE_STALE_S:
+            return IDLE_STATE
+        return latest
 
     def _on_ui_tick(self) -> None:
         # Pas IDLE_STATE : avant le premier paquet, les pages gardent une pose
@@ -293,6 +302,7 @@ class MainWindow(QMainWindow):
         worker = self.loadcell_worker
         batch = drain(worker.display_queue) if worker is not None else None
         if batch is not None:
+            self.loadcell_page.set_robot_data_missing(self._robot_state() is IDLE_STATE)
             self.loadcell_page.update_samples(
                 *batch,
                 draw=self.tabs.currentWidget() == self.loadcell_page,

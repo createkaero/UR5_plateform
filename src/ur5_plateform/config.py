@@ -44,6 +44,12 @@ LOADCELL_PORT_DEFAULT = 4008
 LOADCELL_SAMPLE_RATE_HZ = 1000
 
 
+# Au-delà de cet âge (s), le dernier état du robot est considéré absent : la
+# loadcell utilise alors une pose nulle (CSV, compensation) et la page Loadcell
+# affiche un avertissement. Le robot publie à 500 Hz.
+ROBOT_STATE_STALE_S = 0.5
+
+
 # Taille de lecture du socket loadcell (environ 130 trames de 31 octets)
 LOADCELL_RECV_BYTES = 4096
 

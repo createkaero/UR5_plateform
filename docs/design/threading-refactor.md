@@ -235,6 +235,10 @@ flowchart LR
 
 - New immutable `RobotState(timestamp, pose, joints, speed)`. `timestamp` is the
   local monotonic time at receipt, so readers can tell when data is **stale**.
+  The loadcell thread gets zeros (`IDLE_STATE`) instead of a state older than
+  `ROBOT_STATE_STALE_S` (0.5 s), so a lost robot connection leaves noiseless
+  zeros in the CSV rather than a frozen pose; the Loadcell page shows a warning
+  meanwhile.
 - `RTDEReceiveWorker.run()` paces itself on the controller timestamp: it reads
   `rtde_r.getTimestamp()` and only reads and publishes the state when the
   value has changed, i.e. once per new RTDE packet; otherwise it calls

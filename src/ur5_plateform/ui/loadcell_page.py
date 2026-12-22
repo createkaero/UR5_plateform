@@ -71,6 +71,7 @@ class LoadcellPage(QWidget):
     stop_combo: QComboBox
     record_btn: QPushButton
     record_status_label: QLabel
+    robot_warning_label: QLabel
     plot_widget: pg.PlotWidget
     curves: dict[str, pg.PlotDataItem]
 
@@ -94,6 +95,17 @@ class LoadcellPage(QWidget):
         left_widget = QWidget()
         left_widget.setLayout(left)
         left_widget.setMaximumWidth(340)
+        self.robot_warning_label = QLabel(
+            "⚠ Aucune donnée du robot : la pose est à zéro dans le CSV "
+            "et la compensation de gravité est fausse."
+        )
+        self.robot_warning_label.setWordWrap(True)
+        self.robot_warning_label.setStyleSheet(
+            "background:#fff3e0; color:#e65100; border:1px solid #ffb74d;"
+            "border-radius:4px; padding:6px; font-weight:bold;"
+        )
+        self.robot_warning_label.setVisible(False)
+        left.addWidget(self.robot_warning_label)
         self.host_input = QLineEdit(LOADCELL_HOST_DEFAULT)
         self.port_input = QLineEdit(str(LOADCELL_PORT_DEFAULT))
         self.connect_btn = QPushButton("Log in")
@@ -323,6 +335,11 @@ class LoadcellPage(QWidget):
             self.record_btn.setText("Choisir un fichier et démarrer")
             self.record_status_label.setText("Non enregistré")
             self.record_toggled.emit(False, "")
+
+    def set_robot_data_missing(self, missing: bool) -> None:
+        """Avertit quand la loadcell mesure sans pose du robot à jour."""
+        if self.robot_warning_label.isHidden() == missing:  # seulement si ça change
+            self.robot_warning_label.setVisible(missing)
 
     def set_connected(self, connected: bool) -> None:
         self.connect_btn.setEnabled(not connected)
