@@ -16,7 +16,6 @@ dependencies = [
     "PyOpenGL==3.1.10",
     "PyOpenGL-accelerate==3.1.10",
     "ur-rtde==1.6.5",
-    "scipy-stubs>=1.18.1.1",
 ]
 
 [project.scripts]
@@ -29,6 +28,10 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
+    # Versions fixées : les règles changent d'une version à l'autre (voir README, Développement)
+    "ruff==0.17.3",
+    "pyrefly==1.4.0",
+    "scipy-stubs>=1.18.1.1",  # types de scipy, pour pyrefly
 ]
 
 [tool.pytest.ini_options]

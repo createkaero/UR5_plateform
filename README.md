@@ -10,8 +10,6 @@ Interface Python (PyQt6) pour piloter un robot **UR5** et acquérir les forces e
 
 ## Table des matières
 
-## Table des matières
-
 1. [Consignes de sécurité](#consignes-de-sécurité)
 2. [Installation du logiciel](#installation-du-logiciel)
    - [Prérequis](#prérequis)
@@ -41,7 +39,13 @@ Interface Python (PyQt6) pour piloter un robot **UR5** et acquérir les forces e
 6. [Traitement des mesures](#traitement-des-mesures)
 7. [Mise à jour et désinstallation](#mise-à-jour-et-désinstallation)
 8. [Dépannage](#dépannage)
-9. [Auteur](#auteur)
+9. [Développement](#développement)
+   - [Mise en place](#mise-en-place)
+   - [Tests](#tests)
+   - [Vérifications obligatoires](#vérifications-obligatoires)
+   - [Conventions](#conventions)
+   - [Threads](#threads)
+10. [Auteur](#auteur)
 
 ---
 
@@ -189,21 +193,20 @@ Cette page permet de visualiser les forces et moments, de calibrer la loadcell, 
 
 1. **Connexion** : bouton de connexion à la loadcell.
 2. **Données en direct** : affiche les valeurs chiffrées des forces et moments en temps réel.
-3. **Enregistrement haute fréquence** : enregistre les valeurs à haute fréquence (environ 300 Hz). Sinon, la fréquence est d'environ 80 Hz.
-4. **Filtre passe-bas** : applique un filtre passe-bas sur l'affichage des données uniquement, et non sur l'enregistrement.
-5. **Calibration** : lance la calibration de la loadcell.
-6. **Paramètres de la loadcell** : ouvre une page de paramètres qui permet de :
+3. **Filtre passe-bas** : applique un filtre passe-bas sur l'affichage des données uniquement, et non sur l'enregistrement.
+4. **Calibration** : lance la calibration de la loadcell.
+5. **Paramètres de la loadcell** : ouvre une page de paramètres qui permet de :
     - appliquer manuellement un décalage de force ou de moment sur la loadcell en entrant des valeurs de forces et moments ;
     - afficher la position du centre de masse identifié lors de la calibration ;
     - changer le point de référence des forces et moments (affichés et enregistrés) : vous pouvez sélectionner l'origine de la loadcell, le centre de masse ou un point personnalisé.
-7. **Inertie** : lance une séquence de mouvement pour mesurer l'inertie.
-8. **Tangage** : lance une séquence de mouvement pour effectuer une mesure de tangage.
-9. **Roulis** : lance une séquence de mouvement pour effectuer une mesure de roulis.
-10. **Lacet** : lance une séquence de mouvement pour effectuer une mesure de lacet.
-11. **Paramètres des séquences** : permet d'ajuster l'angle de départ et l'angle d'arrivée des mesures de tangage, de lacet et de roulis, ainsi que l'intervalle d'incrémentation. Appuyez sur **Apply** pour prendre en compte les modifications.
-12. **Enregistrement CSV** : permet d'enregistrer les données dans un fichier CSV. Démarrez l'enregistrement avant les mesures, puis rappuyez sur le bouton pour l'arrêter.
+6. **Inertie** : lance une séquence de mouvement pour mesurer l'inertie.
+7. **Tangage** : lance une séquence de mouvement pour effectuer une mesure de tangage.
+8. **Roulis** : lance une séquence de mouvement pour effectuer une mesure de roulis.
+9. **Lacet** : lance une séquence de mouvement pour effectuer une mesure de lacet.
+10. **Paramètres des séquences** : permet d'ajuster l'angle de départ et l'angle d'arrivée des mesures de tangage, de lacet et de roulis, ainsi que l'intervalle d'incrémentation. Appuyez sur **Apply** pour prendre en compte les modifications.
+11. **Enregistrement CSV** : permet d'enregistrer les données dans un fichier CSV, à la fréquence du capteur (1000 Hz, une ligne par échantillon). Démarrez l'enregistrement avant les mesures, puis rappuyez sur le bouton pour l'arrêter.
 > **Important :** démarrez toujours l'enregistrement des données avant de lancer une séquence. Pour les mesures de tangage, de roulis et de lacet, démarrez également la soufflerie.
-13. **Graphique en direct** : permet d'afficher les données en temps réel sous forme de graphique. Vous pouvez afficher ou masquer chaque courbe à l'aide des cases à cocher situées à gauche, dans l'onglet **Live data**.
+12. **Graphique en direct** : permet d'afficher les données en temps réel sous forme de graphique. Vous pouvez afficher ou masquer chaque courbe à l'aide des cases à cocher situées à gauche, dans l'onglet **Live data**.
 
 ### Teach TCP
 
@@ -372,8 +375,6 @@ Avant chaque prise de mesures, il est important d'enregistrer les données :
 2. Choisir un dossier et nommer le fichier.
 3. Une fois terminé avec les mesures, rappuyer sur le bouton en bas à gauche pour arrêter l'enregistrement
 
-Pour les **mesures d'inertie**, il est important de cocher la case High Hz measurement avant de faire la prise de mesure.
-
 Pour la **mesures des coefficient aérodynamique**, il est important de démarrer la soufflerie à la vitesse désirée avant d'enregistrer les données.
 
 
@@ -398,10 +399,9 @@ Ne passer à l'étape suivante que si la trajectoire complète s'est déroulée 
 
 1. Appuyer sur **Enregistrer CSV**, en bas à gauche de l'écran.
 2. Choisir un dossier et nommer le fichier.
-3. Cocher la case **Mesures haute fréquence**.
-4. Appuyer sur <kbd>Inertie</kbd> et entrer une vitesse et une accélération angulaires plus élevées (**entre 1 et 3 rad/s**). Les augmenter progressivement au besoin si l'inertie n'est pas bien détectée.
-5. Surveiller le robot et le modèle pendant toute la mesure.
-6. Une fois la mesure terminée, **arrêter l'enregistrement**.
+3. Appuyer sur <kbd>Inertie</kbd> et entrer une vitesse et une accélération angulaires plus élevées (**entre 1 et 3 rad/s**). Les augmenter progressivement au besoin si l'inertie n'est pas bien détectée.
+4. Surveiller le robot et le modèle pendant toute la mesure.
+5. Une fois la mesure terminée, **arrêter l'enregistrement**.
 
 #### Étape 3 : traitement
 
@@ -561,13 +561,85 @@ uv tool uninstall ur5_plateform
 | `The wheel filename ... is invalid` | Le fichier `.whl` a été renommé ou mal téléchargé. Retélécharger le fichier d'origine sans modifier son nom. |
 | `uv` introuvable | Rouvrir le terminal après l'installation. |
 | Commande introuvable après installation | `uv tool update-shell`, puis rouvrir le terminal. |
-| Le `ping` vers le robot échoue | Vérifier le câble, l'IP de l'ordinateur (`192.168.88.15`), le port 1 Gbit/s du commutateur et que le robot a fini son initialisation. |
+| Le `ping` vers le robot échoue | Vérifier le câble, l'IP de l'ordinateur (`192.168.88.xx`, voir [Configurer l'adresse IP](#1-configurer-ladresse-ip-de-lordinateur)), le port 1 Gbit/s du commutateur et que le robot a fini son initialisation. |
 | Impossible de se connecter au robot | Vérifier que le robot est initialisé et en mode de contrôle à distance. |
 | Aucune donnée de la loadcell | Vérifier l'alimentation, le câble et le bouton **Login** de la page Loadcell. |
 | Inertie mal détectée | Augmenter progressivement la vitesse et l'accélération angulaires (entre 1 et 3 rad/s). |
 
 ---
 
+## Développement
+
+Cette section s'adresse aux personnes qui modifient le code. Pour simplement utiliser le programme, voir [Installation du logiciel](#installation-du-logiciel).
+
+### Mise en place
+
+Prérequis : [uv](#1-installer-uv) et git.
+
+```bash
+git clone <URL_DU_DÉPÔT>
+cd UR5_plateform
+uv sync
+```
+
+`uv sync` crée l'environnement `.venv` avec Python 3.12 (la seule version prise en charge par `ur_rtde`), les dépendances du programme et les outils de développement (groupe `dev` de `pyproject.toml`). Pour lancer le programme depuis les sources :
+
+```bash
+uv run ur5-plateform
+```
+
+### Tests
+
+```bash
+uv run pytest                  # toute la suite
+uv run pytest -k calibration   # seulement les tests dont le nom contient « calibration »
+```
+
+Les tests ne demandent aucun matériel : Qt tourne sans fenêtre, et le robot et la loadcell sont simulés (`tests/fakes.py`, `tests/fake_m8128.py`). Ils ne remplacent pas un essai sur la plateforme après une modification des séquences ou de la communication avec le robot ou la loadcell.
+
+Toute correction de bug doit être accompagnée d'un test qui échoue sans la correction.
+
+### Vérifications obligatoires
+
+Avant chaque commit, ces commandes doivent passer sans erreur :
+
+```bash
+uv run pytest
+uv run ruff check
+uv run ruff format --check
+uv run pyrefly check
+```
+
+`uv run ruff format` reformate les fichiers et `uv run ruff check --fix` corrige ce qui peut l'être automatiquement. La configuration des outils est dans `pyproject.toml`, et leurs versions y sont fixées pour que tout le monde obtienne les mêmes résultats. Le dossier `Old version/` (anciennes versions archivées) n'est pas maintenu et est exclu des vérifications.
+
+### Conventions
+
+- **Annotations de types** : chaque fonction a un type de retour et chaque argument un type (ruff le vérifie ; les arguments des tests et des fixtures pytest en sont dispensés). Les attributs d'instance sont déclarés dans le corps de la classe, sans valeur, puis assignés dans `__init__` :
+
+  ```python
+  class LoadcellWorker(QThread):
+      host: str
+      latest: WrenchState | None
+
+      def __init__(self, host: str) -> None:
+          super().__init__()
+          self.host = host
+          self.latest = None
+  ```
+
+- **`# pyrefly: ignore`** seulement pour un bug avéré des stubs d'une bibliothèque, avec un commentaire qui l'explique. Utiliser `Signal(...)` (`qt_signal.py`) au lieu de `pyqtSignal(...)`, pour la même raison.
+- **Langue** : commentaires, messages et noms en français, comme le reste du code.
+
+### Threads
+
+L'architecture est décrite dans [`docs/design/threading-refactor.md`](docs/design/threading-refactor.md), à lire avant de toucher aux threads, aux séquences ou à l'affichage. Les règles principales :
+
+- le thread de l'interface ne doit jamais bloquer : les échanges avec le robot, la loadcell et les fichiers se font dans d'autres threads ;
+- l'interface de commande RTDE n'est pas thread-safe : chaque appel se fait sous le verrou `rtde_lock`, sans jamais attendre en le gardant ;
+- les données à haute fréquence (robot, loadcell) ne passent pas par un signal Qt par échantillon : chaque thread publie son dernier état, que les autres lisent à leur rythme ;
+- l'affichage a été optimisé pour le PC du labo : mesurer de nouveau son coût sur ce PC après toute modification.
+
+---
 ## Auteur
 
 David Ferron, stagiaire en génie robotique, 3IT, Université de Sherbrooke.
