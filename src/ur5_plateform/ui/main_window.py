@@ -29,13 +29,11 @@ from .teach_tcp_page import TeachTCPPage
 from .trajectory_page import SuiviTrajectoire
 from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QHBoxLayout
 from PyQt6.QtWidgets import QInputDialog
 from PyQt6.QtWidgets import QMainWindow
 from PyQt6.QtWidgets import QMessageBox
-from PyQt6.QtWidgets import QPushButton
-from PyQt6.QtWidgets import QStackedWidget
 from PyQt6.QtWidgets import QStatusBar
+from PyQt6.QtWidgets import QTabWidget
 from PyQt6.QtWidgets import QVBoxLayout
 from PyQt6.QtWidgets import QWidget
 from collections.abc import Generator
@@ -46,6 +44,23 @@ from typing import Any
 import dataclasses
 import numpy as np
 import threading
+
+# Onglets des pages : plats, l'onglet actif souligné. Limité aux onglets de la
+# fenêtre (#pages, enfant direct) : la page Jog a ses propres onglets.
+PAGE_TABS_STYLE = """
+QTabWidget#pages::pane { border: none; border-top: 1px solid #d0d0d0; }
+QTabWidget#pages::tab-bar { left: 8px; }
+QTabWidget#pages > QTabBar::tab {
+    background: transparent; border: none;
+    padding: 8px 18px; margin-right: 2px;
+    color: #555; font-size: 13px;
+}
+QTabWidget#pages > QTabBar::tab:hover { color: #111; background: #eceff1; }
+QTabWidget#pages > QTabBar::tab:selected {
+    color: #1565c0; border-bottom: 3px solid #1e88e5; font-weight: bold;
+}
+QTabWidget#pages > QTabBar::tab:disabled { color: #b0b0b0; }
+"""
 
 
 class RobotBusy(Exception):
@@ -64,6 +79,8 @@ class MainWindow(QMainWindow):
     # version d'origine) : un rafraîchissement du graphe maximisé coûte ~25 ms
     # sur le PC du labo. Valeurs affichées et état du robot restent à 25 Hz.
     PLOT_EVERY_N_TICKS = 2
+    # Onglets, dans l'ordre d'affichage
+    PAGES = ("Connexion", "Jog", "Loadcell", "Teach TCP", "Trajectory", "Processing")
 
     _ui_ticks: int
     # RTDEControlInterface (ur_rtde, sans stubs), None hors connexion
@@ -83,8 +100,7 @@ class MainWindow(QMainWindow):
     compensation: CompensationConfig
     calibration_a_vide_faite: bool
     header: HeaderBar
-    nav_buttons: dict[str, QPushButton]
-    stack: QStackedWidget
+    tabs: QTabWidget
     connection_page: ConnectionPage
     jog_page: JogPage
     loadcell_page: LoadcellPage
@@ -144,32 +160,8 @@ class MainWindow(QMainWindow):
         self.header.reconnect_requested.connect(self._on_reconnect_requested)
         root.addWidget(self.header)
 
-        # --- NAVIGATION ---
-        nav = QHBoxLayout()
-        nav.setContentsMargins(8, 6, 8, 6)
-        self.nav_buttons = {}
+        # --- PAGES (un onglet chacune) ---
 
-        for name in [
-            "Connexion",
-            "Jog",
-            "Loadcell",
-            "Teach TCP",
-            "Trajectory",
-            "Processing",
-        ]:
-            button = QPushButton(name)
-            button.clicked.connect(lambda _, n=name: self._go_to_page(n))
-            nav.addWidget(button)
-            self.nav_buttons[name] = button
-
-        nav.addStretch()
-        nav_widget = QWidget()
-        nav_widget.setLayout(nav)
-        root.addWidget(nav_widget)
-
-        # --- PAGES ---
-
-        self.stack = QStackedWidget()
         self.connection_page = ConnectionPage()
         self.jog_page = JogPage()
         self.loadcell_page = LoadcellPage()
@@ -177,16 +169,25 @@ class MainWindow(QMainWindow):
         self.suivi_trajectoire = SuiviTrajectoire()
         self.Analyse = PageAnalyse()
 
-        for page in [
-            self.connection_page,
-            self.jog_page,
-            self.loadcell_page,
-            self.teach_page,
-            self.suivi_trajectoire,
-            self.Analyse,
-        ]:
-            self.stack.addWidget(page)
-        root.addWidget(self.stack)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("pages")
+        self.tabs.setStyleSheet(PAGE_TABS_STYLE)
+        for name, page in zip(
+            self.PAGES,
+            [
+                self.connection_page,
+                self.jog_page,
+                self.loadcell_page,
+                self.teach_page,
+                self.suivi_trajectoire,
+                self.Analyse,
+            ],
+        ):
+            self.tabs.addTab(page, name)
+        self.tabs.currentChanged.connect(
+            lambda index: self.header.set_title(self.tabs.tabText(index))
+        )
+        root.addWidget(self.tabs)
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
 
@@ -228,16 +229,8 @@ class MainWindow(QMainWindow):
     # --- NAVIGATION ---
 
     def _go_to_page(self, name: str) -> None:
-        indexes = {
-            "Connexion": 0,
-            "Jog": 1,
-            "Loadcell": 2,
-            "Teach TCP": 3,
-            "Trajectory": 4,
-            "Processing": 5,
-        }
-        self.stack.setCurrentIndex(indexes[name])
-        self.header.set_title(name)
+        self.tabs.setCurrentIndex(self.PAGES.index(name))
+        self.header.set_title(name)  # currentChanged n'est pas émis si déjà affichée
 
     # --- CONNEXION ROBOT ---
 
@@ -292,9 +285,9 @@ class MainWindow(QMainWindow):
         worker = self.receive_worker
         state = worker.latest if worker is not None else None
         if state is not None:
-            if self.stack.currentWidget() == self.jog_page:
+            if self.tabs.currentWidget() == self.jog_page:
                 self.jog_page.update_state(state.pose, state.joints)
-            if self.stack.currentWidget() == self.suivi_trajectoire:
+            if self.tabs.currentWidget() == self.suivi_trajectoire:
                 self.suivi_trajectoire.update_state(state.pose, state.joints)
         # Tous les échantillons reçus depuis le dernier tick (~40 à 1 kHz)
         self._ui_ticks += 1
@@ -303,7 +296,7 @@ class MainWindow(QMainWindow):
         if batch is not None:
             self.loadcell_page.update_samples(
                 *batch,
-                draw=self.stack.currentWidget() == self.loadcell_page,
+                draw=self.tabs.currentWidget() == self.loadcell_page,
                 plot=self._ui_ticks % self.PLOT_EVERY_N_TICKS == 0,
             )
 
@@ -790,9 +783,9 @@ class MainWindow(QMainWindow):
         )
 
     def _set_robot_ui_locked(self, locked: bool) -> None:
-        for name, btn in self.nav_buttons.items():
+        for index, name in enumerate(self.PAGES):
             if name != "Connexion":
-                btn.setEnabled(not locked)
+                self.tabs.setTabEnabled(index, not locked)
         self.jog_page.set_controls_enabled(not locked)
         self.suivi_trajectoire.bouton_demarrer.setEnabled(not locked)
         self.suivi_trajectoire.bouton_ajouter.setEnabled(not locked)
